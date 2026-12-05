@@ -1,0 +1,1484 @@
+-- 江湖录 TargetList
+-- 行走江湖，恩怨分明：维护一份故人名录；点"在附近"页签或绑定按键后，
+-- 依次对名录里的每个名字执行 /targetexact，命中即给出提示。
+-- 平时手动选中的人如果恰好在名录里，也会提醒。
+-- 寻访结束后名单切到"在附近"视图，只显示寻到的人，点一行即选中；
+-- 这个视图是临时的，关窗即清。
+--
+-- 界面风格参考 Dialogue UI（Peterodox）的棕色羊皮纸主题（Book 风格）：
+-- 面板底色采样自其 Theme_Brown 贴图，配深棕文字、皮革色按钮、砖红点缀。
+
+local ADDON_NAME = "TargetList";
+local MEDIA = "Interface/AddOns/TargetList/Media/";
+
+-- 给按键绑定界面用的标题（Bindings.xml 引用这个全局字符串）
+TARGETLIST_HEADER = "江湖录";
+
+-- Dialogue UI 棕色主题配色（底色采样自本地 Theme_Brown 贴图：205,165,117）
+local BROWN       = {0.190, 0.170, 0.130}; -- 主文字（DUI DarkBrown）
+local BROWN_DIM   = {0.420, 0.360, 0.280};
+local BROWN_FAINT = {0.580, 0.510, 0.400};
+local BRICK       = {0.416, 0.180, 0.165}; -- 点缀红（DUI Brick）
+local LIGHTBROWN  = {0.500, 0.360, 0.240}; -- 分隔线（DUI LightBrown）
+local IVORY       = {0.960, 0.930, 0.870}; -- 深色按钮上的文字（DUI Ivory）
+local IVORY_SOFT  = {0.930, 0.890, 0.800}; -- 皮革按钮静置文字（保证和深底拉开对比）
+local BTN_N       = {0.300, 0.230, 0.150}; -- 皮革色按钮
+local BTN_H       = {0.430, 0.330, 0.220};
+local SCAN_H      = {0.530, 0.250, 0.220}; -- 主按钮悬停
+local INPUT_TINT  = {0.800, 0.720, 0.590}; -- 输入框（比面板略深的羊皮纸色）
+local RED         = {1.000, 0.125, 0.125}; -- 命中横幅描边（DUI WarningRed）
+
+local SLICE = 32;       -- 白色圆角贴图的 9 宫格边距
+local PSLICE = 48;      -- 羊皮纸贴图的 9 宫格边距
+
+-- TargetListDB 是插件存盘的唯一数据（SavedVariables，退出或 /reload 时由客户端写进 WTF 目录）：
+--   names        = { "名 姓", ... }                名单，按录入顺序
+--   fontSize     = 12                               名单字号，界面上的 - / + 调节
+--   ui           = { point, relPoint, x, y, w, h }  窗口位置和尺寸，拖动缩放后自动记忆
+--   minimapAngle = 弧度                              小地图按钮位置，拖动后自动记忆
+local db;
+local baseFontSize = 12; -- 客户端 GameFontHighlight 的字号，读档时取一次；默认字号和行高都以此为基准
+local lookup = {}; -- [大写名字] = true，大小写不敏感的查找表
+local rows = {};   -- 当前的名单行 UI
+local alertTimer;
+
+local frame; -- 主窗口（CreateUI 里创建）
+
+------------------------------------------------------------------------
+-- 小工具
+------------------------------------------------------------------------
+
+-- 创建一张 9 宫格白色圆角贴图并调色（color 为 {r,g,b} 色表）
+-- 注意：不要写成 f(unpack(t), x) —— unpack 在参数列表中间会被截断成一个值
+local function Rounded(parent, layer, color, alpha, slice)
+	local tex = parent:CreateTexture(nil, layer);
+	tex:SetTexture(MEDIA .. "Rounded.png");
+	tex:SetTextureSliceMargins(slice or SLICE, slice or SLICE, slice or SLICE, slice or SLICE);
+	tex:SetVertexColor(color[1], color[2], color[3], alpha or 1);
+	return tex;
+end
+
+-- 圆角描边环（白色环，运行时调色，叠在圆角底板上边角对齐）
+local function RoundedBorder(parent, layer, color, alpha, slice)
+	local tex = parent:CreateTexture(nil, layer);
+	tex:SetTexture(MEDIA .. "RoundedBorder.png");
+	tex:SetTextureSliceMargins(slice or SLICE, slice or SLICE, slice or SLICE, slice or SLICE);
+	tex:SetVertexColor(color[1], color[2], color[3], alpha or 1);
+	return tex;
+end
+
+-- 直接使用自带颜色的成品贴图（羊皮纸面板/描边/圆环，不做顶点调色）
+local function Textured(parent, layer, file, slice)
+	local tex = parent:CreateTexture(nil, layer);
+	tex:SetTexture(MEDIA .. file);
+	if slice then
+		tex:SetTextureSliceMargins(slice, slice, slice, slice);
+	end
+	return tex;
+end
+
+-- 默认字号取客户端 GameFontHighlight 的字号：没调过字号时，界面和没有这个设置时一模一样
+local function BaseFontSize()
+	local _, size = GameFontHighlight:GetFont();
+	if type(size) == "number" and size > 0 then
+		return size;
+	end
+	return 12;
+end
+
+------------------------------------------------------------------------
+-- 名字处理
+------------------------------------------------------------------------
+
+-- 清理输入：只去首尾空白（含全角空格），中间内容原样保留。
+-- 无限服取名规则和传统魔兽不同（名字更长、可含空格），插件不做取名规则校验，
+-- 只限制超长防误粘（64 字符 ≈ 20 个汉字）。
+local function NormName(text)
+	if not text then
+		return nil;
+	end
+	text = text:gsub("^[　%s]+", ""):gsub("[　%s]+$", "");
+	if text == "" then
+		return nil;
+	end
+	if #text > 64 then
+		return nil, "long";
+	end
+	return text;
+end
+
+local function RebuildLookup()
+	wipe(lookup);
+	for _, name in ipairs(db.names) do
+		lookup[strupper(name)] = true;
+	end
+end
+
+local function IsOnList(name)
+	return lookup[strupper(name)] == true;
+end
+
+-- 单位的全名；无限服对别的玩家返回"名, 姓"两个值，自己的角色全名合在第一个值里。
+-- 注意第二位有时是服务器名而不是姓（social_diary 同款防御），是服务器名就不拼。
+-- 名字被客户端加密读不到时返回 nil
+local function JoinUnitName(unit)
+	local first, second = UnitName(unit);
+	if not first or first == "" or issecretvalue(first) then
+		return nil;
+	end
+	if second and second ~= "" and not issecretvalue(second) then
+		if GetRealmName() and second ~= GetRealmName() then
+			first = first .. " " .. second;
+		end
+	end
+	return first;
+end
+
+local function GetTargetName()
+	return JoinUnitName("target");
+end
+
+-- 读姓名板：不用点击就能枚举周围所有单位（DialogueUI / social_diary 同款用法）。
+-- 返回名录中人的全名列表和姓名板总数；这是"在附近"的主要来源，逐个试选目标只是补充。
+-- 友方姓名板客户端默认关闭（见 ADDON_LOADED 里的自动开启），关着时这里枚举不到东西
+local function NamesFromNameplates()
+	local found = {};
+	local total = 0;
+	if not (C_NamePlate and C_NamePlate.GetNamePlates) then
+		return found, total;
+	end
+	for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
+		total = total + 1;
+		local unit = plate.namePlateUnitToken;
+		if unit then
+			local name = JoinUnitName(unit);
+			if name and IsOnList(name) then
+				found[strupper(name)] = name;
+			end
+		end
+	end
+	local list = {};
+	for _, name in pairs(found) do
+		list[#list + 1] = name;
+	end
+	return list, total;
+end
+
+------------------------------------------------------------------------
+-- 数据操作
+------------------------------------------------------------------------
+
+function TargetList_AddName(text)
+	if not db then
+		return;
+	end
+	local name, reason = NormName(text);
+	if not name then
+		if reason == "long" then
+			print("|cffff2020[江湖录]|r 名字过长（上限 64 字符，约 20 个汉字）。");
+		else
+			print("|cffffd100[江湖录]|r 请先点上方输入框输入名字，再点录入（或直接回车）。");
+		end
+		return;
+	end
+	if IsOnList(name) then
+		print(("|cff7f7f7f[江湖录]|r %s 已在名录中。"):format(name));
+		return;
+	end
+	db.names[#db.names + 1] = name;
+	RebuildLookup();
+	TargetList_RefreshRows();
+	RefreshScanSecure();
+	print(("|cff7fff7f[江湖录]|r 已录入：%s"):format(name));
+end
+
+function TargetList_Remove(name)
+	if not db then
+		return;
+	end
+	for i, n in ipairs(db.names) do
+		if strupper(n) == strupper(name) then
+			tremove(db.names, i);
+			break;
+		end
+	end
+	RebuildLookup();
+	TargetList_RefreshRows();
+	RefreshScanSecure();
+	print(("|cff7f7f7f[江湖录]|r 已除名：%s"):format(name));
+end
+
+function TargetList_AddCurrentTarget()
+	local name = GetTargetName();
+	if not name then
+		print("|cffff2020[江湖录]|r 没有选中目标，或目标名字不可读。");
+		return;
+	end
+	TargetList_AddName(name);
+end
+
+------------------------------------------------------------------------
+-- 扫描：安全按钮方案。
+-- 新客户端禁止插件代码直接执行 /targetexact（RunMacroText 属于暴雪 UI 专属，
+-- 直接调用会触发"已禁用"弹窗），只有玩家亲手点击安全按钮时，客户端才会
+-- 替它执行一段宏。一条宏最多 255 字节，名录长了装不下，所以：
+--   1) 名录按长度切成若干批，每批的宏正文放在一个隐藏的安全按钮里；
+--   2) "在附近"页签和隐藏的扫描入口都是 SecureActionButton，宏只写一串 /click，
+--      依次去点这些隐藏按钮（/click 是客户端内置的安全宏命令，被点的按钮
+--      照常执行自己的宏）——玩家点一次，全部批次按顺序跑完；
+--   3) 批数多到一条 /click 串都写不下时，往上再叠一层，做法相同。
+-- 分批纯属内部细节，界面上不出现；同时把这一串 /click 存成真实宏「江湖录」，
+-- 可拖到动作条，或用 /tlist bind 键名 绑定快捷键。
+-- /targetexact 只有成功时才会把目标切成该名字；命中提示由 PLAYER_TARGET_CHANGED 统一发。
+------------------------------------------------------------------------
+
+local MACRO_CHUNK_MAX = 230; -- 宏正文上限 255 字节，留余量
+local CLICKER_PREFIX = "TargetListT"; -- 隐藏按钮的全局名前缀（/click 按名字引用）
+local TEST_BUTTON = "TargetListTest"; -- /tlist test 用的诊断按钮
+
+local clickButtons = {}; -- [全局名] = 隐藏的安全按钮，按需创建后复用
+
+-- 把名录按宏长度切成若干批；每个名字一行 /targetexact
+local function BuildChunks()
+	local chunks = {};
+	local cur, curLen = {}, 0;
+	for _, name in ipairs(db.names) do
+		local line = "/targetexact " .. name;
+		local addLen = #line + 1;
+		if curLen + addLen > MACRO_CHUNK_MAX and #cur > 0 then
+			chunks[#chunks + 1] = table.concat(cur, "\n");
+			cur = {};
+			curLen = 0;
+		end
+		cur[#cur + 1] = line;
+		curLen = curLen + addLen;
+	end
+	if #cur > 0 then
+		chunks[#chunks + 1] = table.concat(cur, "\n");
+	end
+	return chunks;
+end
+
+-- 把各批串成一棵 /click 树：叶子 = 各批宏正文，上一层节点的宏 = 一串 /click
+-- 指向下一层。只有一批时根节点就是这批本身（扫描按钮直接执行它的宏）；
+-- 多批时根节点是一串 /click，多到一条写不下就再叠一层。
+-- 返回根节点和全部节点；节点 = { name, text }，name 同时是对应隐藏按钮的全局名。
+local function BuildClickTree(chunks)
+	local nodes = {};
+	local function NewNode(text)
+		local node = { name = CLICKER_PREFIX .. (#nodes + 1), text = text };
+		nodes[#nodes + 1] = node;
+		return node;
+	end
+	local level = {};
+	for _, body in ipairs(chunks) do
+		level[#level + 1] = NewNode(body);
+	end
+	-- 只有一批：扫描按钮直接执行这批的宏，不绕 /click
+	if #level == 1 then
+		return level[1], nodes;
+	end
+	while #level > 0 do
+		local parents, lines, len = {}, {}, 0;
+		for _, node in ipairs(level) do
+			local line = "/click " .. node.name;
+			if len + #line + 1 > MACRO_CHUNK_MAX and #lines > 0 then
+				parents[#parents + 1] = NewNode(table.concat(lines, "\n"));
+				lines, len = {}, 0;
+			end
+			lines[#lines + 1] = line;
+			len = len + #line + 1;
+		end
+		parents[#parents + 1] = NewNode(table.concat(lines, "\n"));
+		if #parents == 1 then
+			return parents[1], nodes;
+		end
+		level = parents;
+	end
+	return nil, nodes;
+end
+
+-- 记一笔命中（按大写名去重）
+local function AddHit(name)
+	for _, hit in ipairs(frame.batchHits) do
+		if strupper(hit) == strupper(name) then
+			return;
+		end
+	end
+	frame.batchHits[#frame.batchHits + 1] = name;
+end
+
+-- 采一笔：当前目标在名录里就记下（事件不触发，靠采样兜底）
+local function SampleHit()
+	if not frame.batchActive then
+		return;
+	end
+	local name = GetTargetName();
+	if name and IsOnList(name) then
+		AddHit(name);
+	end
+end
+
+-- 命中横幅：号角声 + 贴在目标头像框旁的红字（FinishScan 和事件路径共用）
+local function AlertBanner(name)
+	PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master");
+	if frame and frame.alertHolder then
+		frame.alertText:SetText(("故人重逢：%s"):format(name));
+		frame.alertHolder:Show();
+		if frame.alertEditMode then
+			return; -- 设置模式横幅常显，不自动隐藏
+		end
+		if alertTimer then
+			alertTimer:Cancel();
+		end
+		alertTimer = C_Timer.NewTimer(4, function()
+			frame.alertHolder:Hide();
+			alertTimer = nil;
+		end);
+	end
+end
+
+-- 寻访收尾：命中事件在点击处理结束后的同一帧派发，所以要等点击全部结束
+-- 再过 0.35 秒，才关收集窗口、切换视图、报结果
+local function FinishScan()
+	frame.scanTimer = nil;
+	if frame.scanChunksTestMode then
+		frame.batchActive = false;
+		print("|cffffd100[江湖录]|r 测试点击已结束：角色喊出“江湖录通道测试”= /click 串接通道可用（这句就是嵌套宏的第一行）；没喊 = /click 被客户端拦截，告诉我换方案。");
+		return;
+	end
+	SampleHit(); -- 收尾再采一笔：目标停在谁身上，谁就算找到
+	local plateHits, plateCount = NamesFromNameplates();
+	for _, name in ipairs(plateHits) do
+		AddHit(name); -- 再并上姓名板：一次拿全周围所有在名录的人
+	end
+	frame.batchActive = false;
+	local hits = frame.batchHits or {};
+	TargetList_ShowFound(hits);
+	if #hits > 0 then
+		AlertBanner(hits[#hits]);
+		print(("|cffff2020[江湖录]|r 寻访完成，在附近 %d 人：%s（名单已切到“在附近”，点名字可直接选中）"):format(#hits, table.concat(hits, "、")));
+	else
+		local cur = GetTargetName();
+		if cur then
+			print(("|cffffd100[江湖录]|r 寻访完毕，附近没有名录中的人。（看到 %d 个姓名板；目标在：%s）"):format(plateCount, cur));
+		else
+			print(("|cffffd100[江湖录]|r 寻访完毕，附近没有名录中的人。（看到 %d 个姓名板）"):format(plateCount));
+		end
+	end
+end
+
+-- 开一个新的命中收集窗口：收集期间定时采样，多批执行有间隙时能多抓几个人
+local function OpenBatch()
+	frame.batchHits = {};
+	frame.batchActive = true;
+	for i = 1, 4 do
+		C_Timer.After(0.08 * i, SampleHit);
+	end
+end
+
+-- 每次点击结束都重排收尾定时器：一条 /click 链上最后一个按钮点完才结算
+local function ScheduleFinish()
+	if frame.scanTimer then
+		frame.scanTimer:Cancel();
+	end
+	frame.scanTimer = C_Timer.NewTimer(0.35, FinishScan);
+end
+
+-- 取（或建）一个隐藏的安全按钮；挂在常驻面板上，关窗后宏「江湖录」照样能用。
+-- 无论被窗口里的扫描按钮 /click 到，还是被动作条上的宏 /click 到，走同一套收尾
+local function EnsureClickButton(name)
+	local btn = clickButtons[name];
+	if not btn then
+		btn = CreateFrame("Button", name, frame.clickHolder, "SecureActionButtonTemplate");
+		btn:SetSize(1, 1);
+		btn:SetAttribute("type", "macro");
+		btn:SetAttribute("macrotext", "");
+		btn:RegisterForClicks("AnyDown", "AnyUp"); -- 按下/抬起都注册：兼容“按下施法”开或关，只会触发一次
+		btn:SetScript("PreClick", function()
+			if not frame.batchActive then
+				OpenBatch();
+			end
+		end);
+		btn:SetScript("PostClick", ScheduleFinish);
+		clickButtons[name] = btn;
+	end
+	return btn;
+end
+
+-- 自动维护真实宏：多则建、少则删
+local function RefreshUserMacros(chunks)
+	for i, body in ipairs(chunks) do
+		local mname = (i == 1) and "江湖录" or ("江湖录" .. i);
+		local idx = GetMacroIndexByName(mname);
+		if idx and idx > 0 then
+			local _, icon = GetMacroInfo(idx);
+			EditMacro(idx, mname, icon, body);
+		else
+			CreateMacro(mname, "INV_Misc_Book_09", body, nil);
+		end
+	end
+	local i = #chunks + 1;
+	while i <= 30 do
+		local mname = (i == 1) and "江湖录" or ("江湖录" .. i);
+		local idx = GetMacroIndexByName(mname);
+		if not idx or idx == 0 then
+			break;
+		end
+		DeleteMacro(idx);
+		i = i + 1;
+	end
+end
+
+-- 重建扫描按钮的宏文本、隐藏的分批按钮与用户宏；战斗中改名录则推迟到脱战
+function RefreshScanSecure()
+	if not frame or not frame.scanBtn then
+		return;
+	end
+	if InCombatLockdown() then
+		frame.scanDirty = true;
+		return;
+	end
+	frame.scanDirty = false;
+	frame.scanChunksTestMode = false;
+	local chunks = BuildChunks();
+	frame.scanChunks = chunks;
+	local root, nodes = BuildClickTree(chunks);
+	for name, btn in pairs(clickButtons) do
+		if name ~= TEST_BUTTON then
+			btn:SetAttribute("macrotext", "");
+		end
+	end
+	for _, node in ipairs(nodes) do
+		EnsureClickButton(node.name):SetAttribute("macrotext", node.text);
+	end
+	frame.scanBtn:SetAttribute("macrotext", root and root.text or "");
+	if frame.tabFound then
+		frame.tabFound:SetAttribute("macrotext", root and root.text or "");
+	end
+	RefreshUserMacros(root and { root.text } or {});
+end
+
+-- 兼容旧入口（按键绑定/命令）：给出指引
+function TargetList_Scan()
+	print("|cffffd100[江湖录]|r 寻访请点窗口里的「在附近」页签；或 /tlist bind 键名 绑定快捷键；宏「江湖录」也可拖到动作条。");
+	TargetList_Toggle();
+end
+
+------------------------------------------------------------------------
+-- 命中提示：号角声 + 屏幕顶部红字横幅 + 聊天栏
+------------------------------------------------------------------------
+
+local function Alert(name)
+	-- 扫描批次统计：批次进行中命中的故人计入本批
+	if frame and frame.batchActive then
+		frame.batchHits[#frame.batchHits + 1] = name;
+	end
+
+	AlertBanner(name);
+
+	print(("|cffff2020[江湖录]|r 故人重逢 |cffff6060%s|r —— 目标已选中！"):format(name));
+end
+
+------------------------------------------------------------------------
+-- 界面
+------------------------------------------------------------------------
+
+-- 行高、编号列、删除按钮都跟着字号走；字号等于基准字号时和最初的固定布局一致（26 / 38 / 44）
+local function RowHeight()
+	return db.fontSize + baseFontSize + 2;
+end
+
+local function LabelX()
+	return math.floor(8 + 30 * db.fontSize / baseFontSize);
+end
+
+local function DelWidth()
+	return math.max(44, 2 * db.fontSize + 20);
+end
+
+local function LabelWidth(rowW)
+	return rowW - LabelX() - DelWidth() - 14;
+end
+
+-- 名单里的文字沿用 GameFontHighlight 的字体和描边，只换成设置的字号
+local function SetListFont(fontString)
+	local path, _, flags = GameFontHighlight:GetFont();
+	fontString:SetFont(path, db.fontSize, flags);
+end
+
+-- 整页布局：所有间距位置随字号比例重排（定义在 CreateUI 之后），主窗口尺寸仍归用户拖动
+local LayoutPanel;
+-- 行点击层对位（定义在 CreateUI 之后）
+local SyncPickOverlay;
+
+-- 把字号设置应用到整个面板：面板文字按 db.fontSize/baseFontSize 等比缩放，
+-- 按钮高度跟随行高、宽度等比（名单行不在这步，RefreshRows 直接用 db.fontSize）。
+-- 战斗中安全按钮的尺寸不能动，StepFontSize 会推迟这步
+local function ApplyPanelScale()
+	if not frame or not frame.scaledTexts then
+		return;
+	end
+	local k = db.fontSize / baseFontSize;
+	for _, item in ipairs(frame.scaledTexts) do
+		local fs, base = item[1], item[2];
+		local path, _, flags = fs:GetFont();
+		fs:SetFont(path, math.floor(base * k + 0.5), flags);
+	end
+	for _, item in ipairs(frame.scaledFrames) do
+		local obj, baseW, baseH = item[1], item[2], item[3];
+		if baseW then
+			obj:SetWidth(math.max(math.floor(baseW * k + 0.5), 20));
+		end
+		obj:SetHeight(math.max(math.floor(baseH * k + 0.5), 16));
+	end
+	-- 输入框高度跟行高走（宽度归窗口缩放逻辑管）
+	if frame.inputWrap then
+		frame.inputWrap:SetHeight(RowHeight() + 2);
+	end
+	if frame.inputBox then
+		frame.inputBox:SetHeight(RowHeight() - 2);
+	end
+end
+
+-- 设置按钮配色：primary = 砖红（主按钮/选中项），否则皮革棕
+local function SetButtonPrimary(btn, primary)
+	btn.normalColor = primary and BRICK or BTN_N;
+	btn.hoverColor = primary and SCAN_H or BTN_H;
+	btn.labelRest = primary and IVORY or IVORY_SOFT;
+	btn.labelHover = primary and IVORY or {1.0, 0.98, 0.92};
+	btn.bg:SetVertexColor(btn.normalColor[1], btn.normalColor[2], btn.normalColor[3], 1);
+	btn.label:SetTextColor(unpack(btn.labelRest));
+end
+
+-- 通用按钮：圆角底板 + 悬停变色；配色存在按钮自己的字段上，之后可用 SetButtonPrimary 切换
+local function CreateStyledButton(parent, text, primary, width, secureName)
+	local btn;
+	if secureName then
+		btn = CreateFrame("Button", secureName, parent, "SecureActionButtonTemplate");
+	else
+		btn = CreateFrame("Button", nil, parent);
+	end
+	btn:SetSize(width, 26);
+
+	local bg = Rounded(btn, "BACKGROUND", BTN_N, 1);
+	bg:SetAllPoints(true);
+	local border = RoundedBorder(btn, "BORDER", BROWN, 0.35);
+	border:SetAllPoints(true);
+	btn.bg = bg;
+
+	local label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	label:SetPoint("CENTER");
+	btn:SetFontString(label);
+	btn:SetText(text);
+	btn.label = label;
+
+	btn:SetScript("OnEnter", function(self)
+		self.bg:SetVertexColor(self.hoverColor[1], self.hoverColor[2], self.hoverColor[3], 1);
+		self.label:SetTextColor(unpack(self.labelHover));
+	end);
+	btn:SetScript("OnLeave", function(self)
+		self.bg:SetVertexColor(self.normalColor[1], self.normalColor[2], self.normalColor[3], 1);
+		self.label:SetTextColor(unpack(self.labelRest));
+	end);
+	SetButtonPrimary(btn, primary);
+
+	return btn;
+end
+
+function TargetList_RefreshRows()
+	if not frame then
+		return;
+	end
+	-- 行里带安全按钮，战斗中不能新建，推迟到脱战（PLAYER_REGEN_ENABLED）
+	if InCombatLockdown() then
+		frame.rowsDirty = true;
+		return;
+	end
+	frame.rowsDirty = false;
+	local child = frame.rowsChild;
+
+	for _, row in ipairs(rows) do
+		row:Hide();
+		row:SetParent(nil);
+	end
+	wipe(rows);
+
+	for i, name in ipairs(db.names) do
+		local row = CreateFrame("Frame", nil, child);
+		local rowW = math.max(child:GetWidth(), 120);
+		local rowH = RowHeight();
+		row:SetSize(rowW, rowH);
+		row:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -((i - 1) * rowH));
+		row.index = i;
+		row.name = name;
+
+		-- 行悬停高亮（深棕淡染）
+		local hl = Rounded(row, "BACKGROUND", BROWN, 1);
+		hl:SetAllPoints(true);
+		hl:SetAlpha(0);
+
+		local num = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		num:SetPoint("LEFT", row, "LEFT", 8, 0);
+		num:SetWidth(LabelX() - 12);
+		num:SetJustifyH("LEFT");
+		num:SetTextColor(unpack(BROWN_FAINT));
+		num:SetText(i .. ".");
+		SetListFont(num);
+		row.num = num;
+
+		local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		label:SetPoint("LEFT", row, "LEFT", LabelX(), 0);
+		label:SetWidth(LabelWidth(rowW));
+		label:SetJustifyH("LEFT");
+		label:SetTextColor(unpack(BROWN));
+		label:SetText(name);
+		SetListFont(label);
+		row.label = label;
+
+		-- 行是纯显示；点击层是挂在主窗口上的按钮池（滚动列表里的安全按钮点击不生效——实测）
+
+		local del = CreateFrame("Button", nil, row);
+		del:SetFrameLevel(row:GetFrameLevel() + 2);
+		del:SetSize(DelWidth(), rowH - 4);
+		del:SetPoint("RIGHT", row, "RIGHT", -4, 0);
+		local delText = del:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		delText:SetPoint("CENTER");
+		del:SetFontString(delText);
+		delText:SetText("删除");
+		delText:SetTextColor(unpack(BROWN_FAINT));
+		SetListFont(delText);
+		del:SetScript("OnEnter", function()
+			delText:SetTextColor(unpack(BRICK));
+			hl:SetAlpha(0.18);
+		end);
+		del:SetScript("OnLeave", function()
+			delText:SetTextColor(unpack(BROWN_FAINT));
+			hl:SetAlpha(0);
+		end);
+		del:SetScript("OnClick", function()
+			TargetList_Remove(name);
+		end);
+
+		rows[#rows + 1] = row;
+	end
+
+	TargetList_ApplyFilter();
+end
+
+-- 调名单字号（- / + 各 1 号），存在 db.fontSize；面板和名单一起重排
+function TargetList_StepFontSize(delta)
+	db.fontSize = math.max(8, math.min(32, db.fontSize + delta));
+	if InCombatLockdown() then
+		frame.panelDirty = true; -- 战斗中按钮尺寸不能动，脱战后重排
+		frame.rowsDirty = true;
+		return;
+	end
+	ApplyPanelScale();
+	LayoutPanel();
+	TargetList_RefreshRows();
+end
+
+-- 按当前视图摆放名单行：全部，或只留"在附近"的人。
+-- 只动行容器（普通框架）的显示和位置，战斗中也能切换
+function TargetList_ApplyFilter()
+	if not frame.rowsChild then
+		return;
+	end
+	local child = frame.rowsChild;
+	local found = frame.foundNames;
+	local isFound = found ~= nil and frame.filter == "found";
+	local shown = 0;
+	frame.visibleNames = {};
+	for _, row in ipairs(rows) do
+		local visible = not isFound or found[strupper(row.name)] == true;
+		row:SetShown(visible);
+		if visible then
+			shown = shown + 1;
+			frame.visibleNames[shown] = row.name;
+			row:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -((shown - 1) * RowHeight()));
+			row.num:SetText((isFound and shown or row.index) .. ".");
+		end
+	end
+	child:SetHeight(math.max(shown * RowHeight() + 8, 1));
+	frame.countText:SetText(isFound and ("在附近 %d 人"):format(shown) or ("共 %d 人"):format(#db.names));
+	frame.emptyText:SetShown(isFound and shown == 0);
+	SetButtonPrimary(frame.tabAll, not isFound);
+	SetButtonPrimary(frame.tabFound, isFound);
+	SyncPickOverlay();
+	-- 战斗中滚动带安全按钮的列表会被客户端拦，不主动碰它
+	if not InCombatLockdown() then
+		frame.scrollFrame:SetVerticalScroll(0);
+	end
+end
+
+-- 一次寻访结束：记下在附近的人，名单切到"在附近"视图（关窗即清）
+function TargetList_ShowFound(hits)
+	local found = {};
+	for _, name in ipairs(hits) do
+		found[strupper(name)] = true;
+	end
+	frame.foundNames = found;
+	frame.filter = "found";
+	TargetList_ApplyFilter();
+end
+
+function TargetList_ClearFound()
+	frame.foundNames = nil;
+	frame.filter = "all";
+	TargetList_ApplyFilter();
+end
+
+-- 用姓名板立刻探测一遍附近："在附近"视图即开窗默认视图
+function TargetList_NearbyView()
+	local found = {};
+	for _, name in ipairs(NamesFromNameplates()) do
+		found[strupper(name)] = true;
+	end
+	frame.foundNames = found;
+	frame.filter = "found";
+	TargetList_ApplyFilter();
+end
+
+local function SavePosition()
+	if not frame then
+		return;
+	end
+	local point, _, relPoint, x, y = frame:GetPoint(1);
+	db.ui = db.ui or {};
+	db.ui.point = point;
+	db.ui.relPoint = relPoint;
+	db.ui.x = x;
+	db.ui.y = y;
+	db.ui.w = frame:GetWidth();
+	db.ui.h = frame:GetHeight();
+end
+
+local function CreateUI()
+	if frame then
+		return;
+	end
+
+	frame = CreateFrame("Frame", "TargetListFrame", UIParent);
+	frame:SetResizable(true);
+	-- 新客户端用 SetResizeBounds 取代了 SetMinResize/SetMaxResize（旧 API 已移除，调用会报 nil）
+	if frame.SetResizeBounds then
+		frame:SetResizeBounds(320, 420, 640, 820);
+	else
+		frame:SetMinResize(320, 420);
+		frame:SetMaxResize(640, 820);
+	end
+	frame:SetSize(db.ui and db.ui.w or 420, db.ui and db.ui.h or 520);
+	frame:SetMovable(true);
+	frame:EnableMouse(true);
+	frame:SetClampedToScreen(true);
+	frame:RegisterForDrag("LeftButton");
+	frame:SetScript("OnDragStart", frame.StartMoving);
+	frame:SetScript("OnDragStop", frame.StopMovingOrSizing);
+	frame:SetFrameStrata("DIALOG");
+	frame:Hide();
+	frame:HookScript("OnHide", SavePosition);
+	-- "在附近"视图是临时的：关窗即清，下次打开回到完整名录
+	frame:HookScript("OnHide", TargetList_ClearFound);
+	-- ESC 关闭（该机制若被客户端移除则自动跳过，不报错）
+	if UISpecialFrames then
+		UISpecialFrames[#UISpecialFrames + 1] = "TargetListFrame";
+	end
+
+	if db.ui then
+		frame:SetPoint(db.ui.point, UIParent, db.ui.relPoint, db.ui.x, db.ui.y);
+	else
+		frame:SetPoint("CENTER", UIParent, "CENTER", 140, 60);
+	end
+
+	-- 投影 + 羊皮纸面板
+	local shadow = frame:CreateTexture(nil, "BACKGROUND");
+	shadow:SetTexture(MEDIA .. "Shadow.png");
+	shadow:SetPoint("TOPLEFT", frame, "TOPLEFT", -4, 2);
+	shadow:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 4, -8);
+	shadow:SetVertexColor(0, 0, 0, 0.5);
+
+	Textured(frame, "BORDER", "Parchment.png", PSLICE):SetAllPoints(true);
+	Textured(frame, "OVERLAY", "ParchmentBorder.png", PSLICE):SetAllPoints(true);
+
+	-- 字号缩放登记表：面板上所有随 - / + 缩放的文字（{FontString, 原字号}）和按钮（{Button, 原宽, 原高}）
+	frame.scaledTexts = {};
+	frame.scaledFrames = {};
+	local function RegText(fs, base)
+		frame.scaledTexts[#frame.scaledTexts + 1] = { fs, base };
+	end
+	local function RegButton(btn, baseW, baseH)
+		frame.scaledFrames[#frame.scaledFrames + 1] = { btn, baseW, baseH };
+	end
+
+	-- 标题栏
+	local title = frame:CreateFontString(nil, "OVERLAY", "SystemFont_Large");
+	title:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -16);
+	title:SetTextColor(unpack(BROWN));
+	title:SetText("江湖录");
+	frame.title = title;
+	RegText(title, select(2, SystemFont_Large:GetFont()));
+
+	frame.countText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	-- 定宽右对齐：左边缘固定，挂在它左边的字号按钮不会随文字长短跳动
+	frame.countText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -52, -20);
+	frame.countText:SetWidth(90);
+	frame.countText:SetJustifyH("RIGHT");
+	frame.countText:SetTextColor(unpack(BROWN_FAINT));
+	frame.countText:SetText("");
+	RegText(frame.countText, baseFontSize);
+
+	-- 字号调节：- / + 各调 1 号，结果记在 db.fontSize
+	local plus = CreateStyledButton(frame, "+", false, 26);
+	plus:SetPoint("RIGHT", frame.countText, "LEFT", -8, 0);
+	plus:SetScript("OnClick", function()
+		TargetList_StepFontSize(1);
+	end);
+	local fontSizeText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	fontSizeText:SetPoint("RIGHT", plus, "LEFT", -6, 0);
+	fontSizeText:SetTextColor(unpack(BROWN_FAINT));
+	fontSizeText:SetText("字号");
+	RegText(fontSizeText, baseFontSize);
+	local minus = CreateStyledButton(frame, "-", false, 26);
+	minus:SetPoint("RIGHT", fontSizeText, "LEFT", -6, 0);
+	minus:SetScript("OnClick", function()
+		TargetList_StepFontSize(-1);
+	end);
+	RegButton(plus, 26, 26);
+	RegText(plus.label, baseFontSize);
+	RegButton(minus, 26, 26);
+	RegText(minus.label, baseFontSize);
+
+	local close = CreateFrame("Button", nil, frame);
+	close:SetSize(28, 28);
+	close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -8);
+	local closeText = close:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	closeText:SetPoint("CENTER");
+	close:SetFontString(closeText);
+	closeText:SetText("×");
+	closeText:SetTextColor(unpack(BROWN_FAINT));
+	close:SetScript("OnEnter", function()
+		closeText:SetTextColor(unpack(BRICK));
+	end);
+	close:SetScript("OnLeave", function()
+		closeText:SetTextColor(unpack(BROWN_FAINT));
+	end);
+	close:SetScript("OnClick", function()
+		frame:Hide();
+	end);
+	frame.close = close;
+	RegButton(close, 28, 28);
+	RegText(closeText, baseFontSize);
+
+	-- 标题下的棕色细分隔线
+	local line = frame:CreateTexture(nil, "OVERLAY");
+	line:SetColorTexture(LIGHTBROWN[1], LIGHTBROWN[2], LIGHTBROWN[3], 0.45);
+	line:SetHeight(1);
+	line:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -44);
+	line:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -16, -44);
+	frame.sepLine = line;
+
+	-- 输入框（略深的羊皮纸底 + 棕边，聚焦砖红）+ 添加按钮
+	local inputWrap = CreateFrame("Frame", nil, frame);
+	inputWrap:SetSize(frame:GetWidth() - 120, 28);
+	inputWrap:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -56);
+
+	Rounded(inputWrap, "BACKGROUND", INPUT_TINT, 1):SetAllPoints(true);
+	local inputBorder = RoundedBorder(inputWrap, "BORDER", BROWN, 0.4);
+	inputBorder:SetAllPoints(true);
+
+	local placeholder = inputWrap:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	placeholder:SetPoint("LEFT", inputWrap, "LEFT", 8, 0);
+	placeholder:SetTextColor(unpack(BROWN_FAINT));
+	placeholder:SetText("输入名字，回车录入");
+	RegText(placeholder, baseFontSize);
+
+	local input = CreateFrame("EditBox", nil, inputWrap);
+	input:SetSize(inputWrap:GetWidth() - 16, 24);
+	input:SetPoint("LEFT", inputWrap, "LEFT", 8, 0);
+	input:SetFontObject("GameFontHighlight");
+	input:SetTextColor(BROWN[1], BROWN[2], BROWN[3]);
+	input:SetAutoFocus(false);
+	input:EnableMouse(true);
+	RegText(input, baseFontSize);
+	-- 点输入区域的任何位置都把键盘焦点交给输入框（否则打字进不去，录入会读到空文本）
+	inputWrap:SetScript("OnMouseDown", function()
+		input:SetFocus();
+	end);
+	frame.inputWrap = inputWrap;
+	frame.inputBox = input;
+
+	local function UpdatePlaceholder()
+		placeholder:SetShown(input:GetText() == "");
+	end
+	input:SetScript("OnTextChanged", UpdatePlaceholder);
+	input:SetScript("OnEscapePressed", function(self)
+		self:ClearFocus();
+	end);
+	input:SetScript("OnEditFocusGained", function()
+		inputBorder:SetVertexColor(BRICK[1], BRICK[2], BRICK[3], 0.8);
+	end);
+	input:SetScript("OnEditFocusLost", function()
+		inputBorder:SetVertexColor(BROWN[1], BROWN[2], BROWN[3], 0.4);
+	end);
+	input:SetScript("OnEnterPressed", function(self)
+		TargetList_AddName(self:GetText());
+		self:SetText("");
+		self:ClearFocus();
+	end);
+
+	local add = CreateStyledButton(frame, "录入", false, 60);
+	add:SetPoint("LEFT", inputWrap, "RIGHT", 8, 0);
+	add:SetScript("OnClick", function()
+		TargetList_AddName(input:GetText());
+		input:SetText("");
+	end);
+	RegButton(add, 60, 26);
+	RegText(add.label, baseFontSize);
+	frame.add = add;
+
+	-- 加当前目标
+	local addCur = CreateStyledButton(frame, "加当前目标", false, 120);
+	addCur:SetScript("OnClick", function()
+		TargetList_AddCurrentTarget();
+	end);
+	RegButton(addCur, 120, 26);
+	RegText(addCur.label, baseFontSize);
+
+	RegButton(addCur, 120, 26);
+	RegText(addCur.label, baseFontSize);
+	frame.addCur = addCur;
+
+	-- 视图页签：常显。"在附近"是安全按钮——点它 = 完整寻访一次（收尾统一由 FinishScan 切视图）；
+	-- "全部"只是普通的显示切换
+	local tabFound = CreateStyledButton(frame, "在附近", false, 76, "TargetListFoundTab");
+	tabFound:SetAttribute("type", "macro");
+	tabFound:SetAttribute("macrotext", "");
+	tabFound:RegisterForClicks("AnyUp");
+	tabFound:SetScript("PreClick", function()
+		OpenBatch();
+	end);
+	tabFound:SetScript("PostClick", ScheduleFinish);
+	local tabAll = CreateStyledButton(frame, "全部", true, 56);
+	tabAll:SetScript("OnClick", function()
+		frame.filter = "all";
+		TargetList_ApplyFilter();
+	end);
+	frame.tabAll = tabAll;
+	frame.tabFound = tabFound;
+	RegButton(tabFound, 76, 26);
+	RegText(tabFound.label, baseFontSize);
+	RegButton(tabAll, 56, 26);
+	RegText(tabAll.label, baseFontSize);
+
+	-- 名录滚动列表（底部锚在寻访按钮上方，随窗口缩放）
+	local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate");
+	scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -130);
+	scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -34, 56);
+	local child = CreateFrame("Frame", nil, scroll);
+	child:SetSize(272, 1);
+	scroll:SetScrollChild(child);
+	frame.scrollFrame = scroll;
+	frame.rowsChild = child;
+	-- 滚动时行点击层跟着重新对位
+	scroll:HookScript("OnVerticalScroll", function()
+		SyncPickOverlay();
+	end);
+	frame.pickPool = {};
+
+	-- "在附近"视图里一个人都没寻到时的说明
+	local emptyText = child:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	emptyText:SetPoint("TOPLEFT", child, "TOPLEFT", 8, -6);
+	emptyText:SetJustifyH("LEFT");
+	emptyText:SetTextColor(unpack(BROWN_FAINT));
+	emptyText:SetText("附近没有名录中的人。");
+	SetListFont(emptyText);
+	emptyText:Hide();
+	frame.emptyText = emptyText;
+
+	-- 承载隐藏安全按钮的常驻隐形面板：不挂在主窗口下，关窗后照样能用
+	local clickHolder = CreateFrame("Frame", "TargetListClickHolder", UIParent);
+	clickHolder:SetSize(1, 1);
+	clickHolder:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0);
+	clickHolder:SetFrameStrata("BACKGROUND");
+	frame.clickHolder = clickHolder;
+
+	-- 扫描入口（不可见）：动作条宏「江湖录」和 /tlist bind 的按键绑定都要点一个具名
+	-- 按钮；窗口里的寻访入口是"在附近"页签，与它走同一条宏
+	local scan = CreateFrame("Button", "TargetListScanButton", clickHolder, "SecureActionButtonTemplate");
+	scan:SetSize(1, 1);
+	scan:SetAttribute("type", "macro");
+	scan:SetAttribute("macrotext", "");
+	scan:RegisterForClicks("AnyUp");
+	scan:SetScript("PreClick", function()
+		OpenBatch();
+	end);
+	scan:SetScript("PostClick", ScheduleFinish);
+	frame.scanBtn = scan;
+
+	-- 右下角缩放把手：按住拖动即可调整窗口大小
+	local grip = CreateFrame("Button", nil, frame);
+	grip:SetSize(20, 20);
+	grip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0);
+	grip:EnableMouse(true);
+	local gripTex = Textured(grip, "BACKGROUND", "Grip.png");
+	gripTex:SetAllPoints(grip);
+	grip:SetScript("OnMouseDown", function()
+		frame:StartSizing("BOTTOMRIGHT");
+	end);
+	grip:SetScript("OnMouseUp", function()
+		frame:StopMovingOrSizing();
+		SavePosition();
+	end);
+
+	-- 尺寸变化和字号变化共用一套布局
+	frame:SetScript("OnSizeChanged", function()
+		LayoutPanel();
+	end);
+
+	-- 命中横幅：贴着系统目标头像框；暴雪风——深色半透明底、细金边、奶白大字。
+	-- 位置可拖动（/tlist banner 设置模式），拖过就记住
+	local holder = CreateFrame("Frame", nil, UIParent);
+	holder:SetSize(340, 34);
+	if db.alertUi then
+		holder:SetPoint(db.alertUi.point, UIParent, db.alertUi.relPoint, db.alertUi.x, db.alertUi.y);
+	elseif TargetFrame then
+		holder:SetPoint("TOPLEFT", TargetFrame, "TOPRIGHT", 14, -36);
+	else
+		holder:SetPoint("TOP", UIParent, "TOP", 0, -170);
+	end
+	holder:SetFrameStrata("TOOLTIP");
+	holder:SetMovable(true);
+	holder:RegisterForDrag("LeftButton");
+	holder:SetScript("OnDragStart", function(h)
+		h:StartMoving();
+	end);
+	holder:SetScript("OnDragStop", function(h)
+		h:StopMovingOrSizing();
+		local point, _, relPoint, x, y = h:GetPoint(1);
+		db.alertUi = { point = point, relPoint = relPoint, x = x, y = y };
+	end);
+	holder:EnableMouse(true);
+	-- 右键横幅退出设置模式（注意：这个客户端 Frame 上没有 RegisterForClicks，只有按钮有，
+	-- 普通框架用 OnMouseDown 收右键）
+	holder:SetScript("OnMouseDown", function(_, button)
+		if frame.alertEditMode and button == "RightButton" then
+			TargetList_SetBannerEditMode(false);
+		end
+	end);
+	holder:Hide();
+
+	local bannerShadow = holder:CreateTexture(nil, "BACKGROUND");
+	bannerShadow:SetTexture(MEDIA .. "Shadow.png");
+	bannerShadow:SetPoint("TOPLEFT", holder, "TOPLEFT", -4, 2);
+	bannerShadow:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 4, -8);
+	bannerShadow:SetVertexColor(0, 0, 0, 0.6);
+
+	local bannerBg = {0.050, 0.050, 0.070};
+	Rounded(holder, "BORDER", bannerBg, 0.85):SetAllPoints(true);
+	local bannerBorder = RoundedBorder(holder, "OVERLAY", {0.850, 0.680, 0.330}, 0.90);
+	bannerBorder:SetAllPoints(true);
+
+	local text = holder:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge");
+	text:SetAllPoints(true);
+	text:SetJustifyH("CENTER");
+	text:SetTextColor(1, 0.96, 0.85);
+
+	frame.alertHolder = holder;
+	frame.alertText = text;
+	frame.alertBorder = bannerBorder;
+
+	ApplyPanelScale();
+	LayoutPanel();
+	TargetList_RefreshRows();
+end
+
+-- 整页布局：纵向从上到下 = 标题区 / 输入行（输入框+录入+加当前目标） / 页签行 /
+-- 名单滚动区 / 扫描按钮。所有间距、位置按字号比例 k 推出来，窗口拖多大就铺多大
+LayoutPanel = function()
+	if not frame or not frame.title or InCombatLockdown() then
+		return;
+	end
+	local k = db.fontSize / baseFontSize;
+	local pad = math.floor(16 * k + 0.5);
+	local gap = math.floor(8 * k + 0.5);
+	local titleH = math.floor((select(2, SystemFont_Large:GetFont())) * k + 0.5);
+	local rowH = RowHeight();
+	local inputH = rowH + 2;
+	local topH = pad + titleH + math.floor(6 * k + 0.5);
+	local tabsY = topH + inputH + gap;
+	local bottomPad = math.floor(14 * k + 0.5);
+	local w = frame:GetWidth();
+
+	-- 标题区
+	frame.title:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -pad);
+	frame.close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -pad, -pad);
+	frame.countText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -(math.floor(28 * k + 0.5) + gap * 2), -(pad + math.floor(3 * k + 0.5)));
+	frame.countText:SetWidth(math.floor(90 * k + 0.5));
+	frame.sepLine:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -topH);
+	frame.sepLine:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -pad, -topH);
+
+	-- 输入行：输入框 + 录入 + 加当前目标
+	frame.inputWrap:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -(topH + gap));
+	frame.inputWrap:SetHeight(inputH);
+	frame.inputWrap:SetWidth(math.max(w - 2 * pad - math.floor(196 * k + 0.5), 80));
+	frame.inputBox:SetWidth(math.max(frame.inputWrap:GetWidth() - 2 * math.floor(8 * k + 0.5), 60));
+	frame.add:SetPoint("LEFT", frame.inputWrap, "RIGHT", gap, 0);
+	frame.addCur:SetPoint("LEFT", frame.add, "RIGHT", gap, 0);
+
+	-- 页签行：在附近在前
+	frame.tabFound:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -(tabsY));
+	frame.tabAll:SetPoint("LEFT", frame.tabFound, "RIGHT", gap, 0);
+
+	-- 名单滚动区（底部直接留白：扫描按钮已移除，"在附近"页签即是寻访）
+	local scrollY = tabsY + rowH + gap;
+	frame.scrollFrame:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -scrollY);
+	frame.scrollFrame:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -(pad + math.floor(18 * k + 0.5)), -bottomPad);
+
+	-- 名单行宽随窗口和字号
+	local rowW = math.max(w - 2 * pad - math.floor(38 * k + 0.5), 120);
+	frame.rowsChild:SetWidth(rowW);
+	for _, row in ipairs(rows) do
+		row:SetWidth(rowW);
+		if row.label then
+			row.label:SetWidth(LabelWidth(rowW));
+		end
+	end
+	SyncPickOverlay();
+end
+
+-- 行点击层：一排隐形安全按钮挂在主窗口上，盖住可见行（滚动列表里的安全按钮
+-- 点击不生效——实测 2026-12-05）。虚拟化：只对位视口内的行，滚动/过滤/调字号时重排
+local function EnsurePickPool(n)
+	if InCombatLockdown() or not frame.pickPool then
+		return;
+	end
+	while #frame.pickPool < n do
+		local i = #frame.pickPool + 1;
+		local btn = CreateFrame("Button", "TargetListPick" .. i, frame, "SecureActionButtonTemplate");
+		btn:SetFrameLevel(frame.scrollFrame:GetFrameLevel() + 2);
+		btn:SetAttribute("type", "macro");
+		btn:SetAttribute("macrotext", "");
+		btn:RegisterForClicks("AnyDown", "AnyUp"); -- 按下/抬起都注册：兼容“按下施法”开或关，只会触发一次
+		if ScrollFrameTemplate_OnMouseWheel then
+			btn:SetScript("OnMouseWheel", function(_, delta)
+				ScrollFrameTemplate_OnMouseWheel(frame.scrollFrame, delta);
+			end);
+		end
+		btn:SetScript("PostClick", function(b)
+			C_Timer.After(0.3, function()
+				local cur = GetTargetName();
+				if b.rowName and cur and strupper(cur) == strupper(b.rowName) then
+					return;
+				end
+				print(("|cffffd100[江湖录]|r 点了 %s 但目标没切过去。"):format(tostring(b.rowName)));
+			end);
+		end);
+		frame.pickPool[#frame.pickPool + 1] = btn;
+	end
+end
+
+SyncPickOverlay = function()
+	if not frame or not frame.pickPool or not frame.scrollFrame then
+		return;
+	end
+	if InCombatLockdown() then
+		frame.rowsDirty = true; -- 战斗中安全按钮不能动，脱战后重排
+		return;
+	end
+	local visible = frame.visibleNames or {};
+	if #visible == 0 then
+		for _, btn in ipairs(frame.pickPool) do
+			btn.rowName = nil;
+			btn:Hide();
+		end
+		return;
+	end
+	local k = db.fontSize / baseFontSize;
+	local rowH = RowHeight();
+	local pad = math.floor(16 * k + 0.5);
+	local w = math.max(frame:GetWidth() - 2 * pad - math.floor(38 * k + 0.5), 120) - DelWidth() - 8;
+	local scrollH = frame.scrollFrame:GetHeight();
+	local s = frame.scrollFrame:GetVerticalScroll();
+	local capacity = math.floor(scrollH / rowH) + 2;
+	EnsurePickPool(math.min(#visible, capacity));
+	local used = 0;
+	for v = 1, math.min(#visible, capacity) do
+		local yTop = (v - 1) * rowH - s;
+		if yTop > -rowH and yTop < scrollH then
+			used = used + 1;
+			local btn = frame.pickPool[used];
+			btn.rowName = visible[v];
+			btn:SetAttribute("macrotext", "/targetexact " .. visible[v]);
+			btn:ClearAllPoints();
+			btn:SetPoint("TOPLEFT", frame.scrollFrame, "TOPLEFT", 0, -yTop);
+			btn:SetPoint("BOTTOMRIGHT", frame.scrollFrame, "TOPLEFT", w, -yTop + rowH);
+			btn:Show();
+		end
+	end
+	for i = used + 1, #frame.pickPool do
+		local btn = frame.pickPool[i];
+		btn.rowName = nil;
+		btn:Hide();
+	end
+end
+
+------------------------------------------------------------------------
+-- 小地图按钮：左键开关名录，拖动绕小地图移动，位置记忆
+------------------------------------------------------------------------
+
+local MINIMAP_RADIUS = 84;
+
+local function PlaceMinimapButton(btn, angle)
+	btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * MINIMAP_RADIUS, math.sin(angle) * MINIMAP_RADIUS);
+end
+
+local function CreateMinimapButton()
+	if frame.minimapBtn then
+		return;
+	end
+
+	local btn = CreateFrame("Button", "TargetListMinimapButton", Minimap);
+	btn:SetFrameStrata("MEDIUM");
+	btn:SetFrameLevel(8);
+	btn:SetSize(36, 36);
+	btn:EnableMouse(true);
+
+	local bgTex = btn:CreateTexture(nil, "BACKGROUND");
+	bgTex:SetTexture("Interface/Minimap/UI-Minimap-Background");
+	bgTex:SetVertexColor(0.88, 0.81, 0.66);
+	bgTex:SetAllPoints(btn);
+
+	local ring = Textured(btn, "BORDER", "MinimapRing.png");
+	ring:SetAllPoints(btn);
+
+	local glyph = btn:CreateFontString(nil, "OVERLAY", "SystemFont_Large");
+	glyph:SetPoint("CENTER", btn, "CENTER", 0, -1);
+	glyph:SetTextColor(BROWN[1], BROWN[2], BROWN[3]);
+	glyph:SetText("录");
+
+	local dragged = false;
+	btn:RegisterForDrag("LeftButton");
+	btn:RegisterForClicks("LeftButtonUp");
+	btn:SetScript("OnDragStart", function(self)
+		dragged = true;
+		self:SetScript("OnUpdate", function(self)
+			local mx, my = Minimap:GetCenter();
+			local px, py = GetCursorPosition();
+			local scale = UIParent:GetEffectiveScale();
+			local angle = math.atan2(py / scale - my, px / scale - mx);
+			db.minimapAngle = angle;
+			PlaceMinimapButton(self, angle);
+		end);
+	end);
+	btn:SetScript("OnDragStop", function(self)
+		self:SetScript("OnUpdate", nil);
+	end);
+	btn:SetScript("OnClick", function(self)
+		if dragged then
+			dragged = false; -- 拖完松手的那一下不当作点击
+			return;
+		end
+		TargetList_Toggle();
+	end);
+	btn:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT");
+		GameTooltip:SetText("江湖录");
+		GameTooltip:AddLine("左键：打开 / 关闭名录");
+		GameTooltip:AddLine("拖动：绕小地图移动");
+		GameTooltip:Show();
+	end);
+	btn:SetScript("OnLeave", function()
+		GameTooltip:Hide();
+	end);
+
+	frame.minimapBtn = btn;
+	PlaceMinimapButton(btn, db.minimapAngle or math.rad(215));
+end
+
+function TargetList_Toggle()
+	if not frame then
+		return;
+	end
+	if frame:IsShown() then
+		frame:Hide(); -- OnHide 钩子会保存位置
+	else
+		-- 开窗即探测：读姓名板不受安全按钮限制，立刻知道谁在附近；
+		-- 想让目标停在故人身上，点一下「在附近」页签执行完整寻访
+		TargetList_NearbyView();
+		frame:Show();
+	end
+end
+
+-- 横幅设置模式：常显 + 绿边 + 可拖动，右键横幅或再输一次命令完成
+function TargetList_SetBannerEditMode(on)
+	if not frame or not frame.alertHolder then
+		return;
+	end
+	frame.alertEditMode = on;
+	if on then
+		if alertTimer then
+			alertTimer:Cancel();
+			alertTimer = nil;
+		end
+		frame.alertText:SetText("拖动调整位置；右键横幅或再输 /tlist banner 完成");
+		frame.alertBorder:SetVertexColor(0.300, 0.800, 0.400, 0.95);
+		frame.alertHolder:Show();
+		print("|cff7fff7f[江湖录]|r 横幅设置模式：拖到想要的位置，右键横幅或再输 /tlist banner 完成。");
+	else
+		frame.alertBorder:SetVertexColor(0.850, 0.680, 0.330, 0.90);
+		frame.alertHolder:Hide();
+		print("|cff7fff7f[江湖录]|r 横幅位置已保存。");
+	end
+end
+
+------------------------------------------------------------------------
+-- 事件：初始化 + 目标变化时查名录
+------------------------------------------------------------------------
+
+local eventFrame = CreateFrame("Frame");
+eventFrame:RegisterEvent("ADDON_LOADED");
+eventFrame:RegisterEvent("PLAYER_TARGET_CHANGED");
+eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED");
+eventFrame:SetScript("OnEvent", function(_, event, arg1)
+	if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
+		TargetListDB = TargetListDB or { names = {} };
+		db = TargetListDB;
+		baseFontSize = BaseFontSize();
+		db.fontSize = db.fontSize or baseFontSize;
+		RebuildLookup();
+
+		-- 认人靠姓名板：友方姓名板客户端默认关闭，打开它（关掉就找不到附近的人）
+		if GetCVar and SetCVar and tonumber(GetCVar("nameplateShowFriends") or "0") ~= 1 then
+			SetCVar("nameplateShowFriends", "1");
+			print("|cff7f7f7f[江湖录]|r 已开启友方姓名板——认人靠它；关掉后“在附近”会失效。");
+		end
+
+		-- 初始化出错时把错误直接打到聊天栏，方便定位（不吞错误）
+		local ok, err = xpcall(CreateUI, function(e)
+			return tostring(e) .. "  位置：" .. debugstack(2, 1, 0);
+		end);
+		if ok then
+			CreateMinimapButton();
+			RefreshScanSecure();
+			print("|cff7fff7f[江湖录]|r 已开启。/tlist 或小地图按钮打开名录；宏「江湖录」已生成，可拖到动作条，或 /tlist bind 键名 绑定快捷键。");
+		else
+			print("|cffff2020[江湖录]|r 界面初始化出错：" .. err);
+		end
+	elseif event == "PLAYER_TARGET_CHANGED" then
+		if db then
+			local name = GetTargetName();
+			if name and IsOnList(name) then
+				Alert(name);
+			end
+		end
+		elseif event == "PLAYER_REGEN_ENABLED" then
+			if frame then
+				if frame.panelDirty then
+					frame.panelDirty = false;
+					ApplyPanelScale();
+					LayoutPanel();
+				end
+				if frame.rowsDirty then
+					TargetList_RefreshRows();
+				end
+				if frame.scanDirty then
+					RefreshScanSecure();
+				end
+			end
+		end
+end);
+
+------------------------------------------------------------------------
+-- 命令与按键绑定
+------------------------------------------------------------------------
+
+SLASH_TARGETLIST1 = "/tlist";
+SLASH_TARGETLIST2 = "/tl";
+SlashCmdList["TARGETLIST"] = function(msg)
+	msg = strtrim(msg or "");
+	local cmd, rest = msg:match("^(%S*)%s*(.-)$");
+	cmd = strlower(cmd or "");
+	if cmd == "add" and rest ~= "" then
+		TargetList_AddName(rest);
+	elseif cmd == "scan" then
+		TargetList_Scan();
+	elseif cmd == "debug" then
+		local chunks = (frame and frame.scanChunks) or {};
+		local macro = frame and frame.scanBtn and frame.scanBtn:GetAttribute("macrotext") or "";
+		print(("|cffffd100[江湖录]|r 共 %d 批；扫描按钮的宏：%s"):format(#chunks, macro ~= "" and macro or "（空）"));
+		for i, body in ipairs(chunks) do
+			print(("|cff7f7f7f[江湖录]|r 第 %d 批：%s"):format(i, body));
+		end
+		if C_NamePlate and C_NamePlate.GetNamePlates then
+			local plates = C_NamePlate.GetNamePlates();
+			print(("|cffffd100[江湖录]|r 姓名板 %d 个："):format(#plates));
+			for i, plate in ipairs(plates) do
+				print(("|cff7f7f7f[江湖录]|r %d. %s"):format(i, JoinUnitName(plate.namePlateUnitToken) or "（不可读）"));
+			end
+		end
+		local cur = GetTargetName();
+		if cur then
+			print(("|cffffd100[江湖录]|r 当前目标：%s"):format(cur));
+		else
+			print("|cffffd100[江湖录]|r 当前目标：无，或名字不可读");
+		end
+	elseif cmd == "test" then
+		-- 诊断：让"在附近"页签改去 /click 一个只会"说话"的测试按钮，判定 /click 串接通道是否可用
+		if frame and frame.tabFound and not InCombatLockdown() then
+			EnsureClickButton(TEST_BUTTON):SetAttribute("macrotext", "/say 江湖录通道测试");
+			frame.tabFound:SetAttribute("macrotext", "/click " .. TEST_BUTTON);
+			frame.scanChunksTestMode = true;
+			print("|cffffd100[江湖录]|r 测试就绪：现在点窗口里的「在附近」页签——角色喊出“江湖录通道测试”= 串接通道可用；没喊 = /click 被拦截。测完 /reload 恢复。");
+		else
+			print("|cffffd100[江湖录]|r 界面未就绪或正在战斗中，脱战后重试 /tlist test。");
+		end
+	elseif cmd == "banner" then
+		TargetList_SetBannerEditMode(not frame.alertEditMode);
+	elseif cmd == "bind" and rest ~= "" then
+		local key = strupper(rest);
+		if _G["TargetListScanButton"] and SetBindingClick(key, "TargetListScanButton", "LeftButton") then
+			SaveBindings(GetCurrentBindingSet());
+			print(("|cff7fff7f[江湖录]|r 已绑定 %s → 寻访。"):format(key));
+		else
+			print("|cffff2020[江湖录]|r 绑定失败：按键名格式如 SHIFT-T、F6。");
+		end
+	else
+		TargetList_Toggle();
+	end
+end;
+
+------------------------------------------------------------------------
+-- 目标右键菜单：「添加到江湖录」。挂法参照 social_diary 在本机验证过的
+-- Menu.ModifyMenu 方案；名字在菜单打开时就解析好，回调闭包的是字符串
+-- （unit 可能在菜单开着时消失）。自己不显示；密名不显示
+------------------------------------------------------------------------
+
+local MENU_TAGS = {
+	"MENU_UNIT_PLAYER",
+	"MENU_UNIT_ENEMY_PLAYER",
+	"MENU_UNIT_PARTY",
+	"MENU_UNIT_RAID_PLAYER",
+	"MENU_UNIT_RAID",
+	"MENU_UNIT_TARGET",
+	"MENU_UNIT_FOCUS",
+};
+
+if Menu and Menu.ModifyMenu then
+	for _, tag in ipairs(MENU_TAGS) do
+		Menu.ModifyMenu(tag, function(_, rootDescription, contextData)
+			if not contextData or contextData.isSelf then
+				return;
+			end
+			local unit = contextData.unit;
+			local name = (unit and JoinUnitName(unit)) or contextData.name;
+			if not name or name == "" or issecretvalue(name) then
+				return;
+			end
+			rootDescription:CreateDivider();
+			rootDescription:CreateButton("添加到江湖录", function()
+				TargetList_AddName(name);
+			end);
+		end);
+	end
+end

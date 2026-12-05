@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: 江湖录 |cff7fff7fTargetList|r
+## Notes: 行走江湖，恩怨分明。录入故人姓名，扫描寻访，狭路相逢即有提示。/tlist 打开名录
+## Author: liuyang
+## Version: 1.12.1
+## SavedVariables: TargetListDB
+
+TargetList.lua
+Bindings.xml
