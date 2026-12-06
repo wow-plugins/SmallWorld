@@ -314,6 +314,31 @@ local function NamesFromNameplates()
 	return list, total;
 end
 
+-- 对账：以当前姓名板为准清理"在附近"。REMOVED 事件偶尔缺席（令牌回收等怪癖），
+-- 只靠事件会只进不出（人跑远了还挂在名单里）；这里定期把没有姓名板的人清出去
+local ReconcileNearby = function()
+	if not frame or not frame.nearby or next(frame.nearby) == nil then
+		return;
+	end
+	local current = {};
+	for _, n in ipairs(NamesFromNameplates()) do
+		current[strupper(n)] = true;
+	end
+	local removed = false;
+	for up in pairs(frame.nearby) do
+		if not current[up] then
+			frame.nearby[up] = nil;
+			removed = true;
+		end
+	end
+	if removed then
+		TargetList_UpdatePill();
+		if frame:IsShown() and frame.filter == "found" then
+			TargetList_ApplyFilter();
+		end
+	end
+end
+
 ------------------------------------------------------------------------
 -- 数据操作
 ------------------------------------------------------------------------
@@ -919,6 +944,22 @@ function TargetList_RefreshRows()
 					break;
 				end
 			end
+			if not (token and UnitExists(token)) then
+				-- 令牌表缺席/过期时现场扫一遍姓名板（令牌可能被回收复用）
+				if C_NamePlate and C_NamePlate.GetNamePlates then
+					for i, plate in ipairs(C_NamePlate.GetNamePlates()) do
+						local t = plate.namePlateUnitToken;
+						if type(t) ~= "string" or t == "" then
+							t = "nameplate" .. i;
+						end
+						local nm = MatchListedName(UnitName(t));
+						if nm and strupper(nm) == strupper(name) and UnitExists(t) then
+							token = t;
+							break;
+						end
+					end
+				end
+			end
 			if token and UnitExists(token) then
 				TargetUnit(token);
 				return;
@@ -1203,37 +1244,12 @@ local function CreateUI()
 	RegText(title, select(2, SystemFont_Large:GetFont()));
 
 	frame.countText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	-- 定宽右对齐：左边缘固定，挂在它左边的字号按钮不会随文字长短跳动
 	frame.countText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -52, -20);
 	frame.countText:SetWidth(90);
 	frame.countText:SetJustifyH("RIGHT");
 	frame.countText:SetTextColor(unpack(BROWN_FAINT));
 	frame.countText:SetText("");
 	RegText(frame.countText, baseFontSize);
-
-	-- 字号调节：- / + 各调 1 号，结果记在 db.fontSize
-	local plus = CreateStyledButton(frame, "+", false, 26);
-	plus:SetPoint("RIGHT", frame.countText, "LEFT", -8, 0);
-	plus:SetScript("OnClick", function()
-		TargetList_StepFontSize(1);
-	end);
-	local fontSizeText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	fontSizeText:SetPoint("RIGHT", plus, "LEFT", -6, 0);
-	fontSizeText:SetTextColor(unpack(BROWN_FAINT));
-	fontSizeText:SetText("字号");
-	RegText(fontSizeText, baseFontSize);
-	frame.fontSizeText = fontSizeText;
-	local minus = CreateStyledButton(frame, "-", false, 26);
-	minus:SetPoint("RIGHT", fontSizeText, "LEFT", -6, 0);
-	minus:SetScript("OnClick", function()
-		TargetList_StepFontSize(-1);
-	end);
-	RegButton(plus, 26, 26);
-	RegText(plus.label, baseFontSize);
-	RegButton(minus, 26, 26);
-	RegText(minus.label, baseFontSize);
-	frame.plus = plus;
-	frame.minus = minus;
 
 	local close = CreateFrame("Button", nil, frame);
 	close:SetSize(28, 28);
@@ -1296,6 +1312,11 @@ local function CreateUI()
 	end);
 	frame.btnSettings = btnSettings;
 	frame.btnSettingsText = btnSettingsText;
+	RegButton(btnList, 32, 28);
+	RegText(btnListText, baseFontSize);
+	RegButton(btnSettings, 32, 28);
+	RegText(btnSettingsText, baseFontSize);
+	frame.menuBar = menuBar;
 	frame.activePage = "list";
 
 	-- 设置面板：字号 + 标签管理（在名单内容区上方，互斥显示）
@@ -1322,6 +1343,10 @@ local function CreateUI()
 	frame.settingsFontLabel = settingsFontLabel;
 	frame.settingsMinus = settingsMinus;
 	frame.settingsPlus = settingsPlus;
+	RegButton(settingsMinus, 26, 26);
+	RegText(settingsMinus.label, baseFontSize);
+	RegButton(settingsPlus, 26, 26);
+	RegText(settingsPlus.label, baseFontSize);
 
 	-- 设置内容：标签管理
 	local tagMgrLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
@@ -1336,27 +1361,48 @@ local function CreateUI()
 	tagAddInput:SetTextColor(0, 0, 0, 1);
 	tagAddInput:SetAutoFocus(false);
 	tagAddInput:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
-	local tagAddColor = "ffcc6a";
-	local TAG_COLORS = { "ff6a6a", "ffa040", "ffcc6a", "7fc8ff", "6aff6a", "cc6aff" };
-	local tagColorIdx = 3;
+	-- 当前选中的标签颜色（hex，给「添加」用）；点色块打开暴雪取色器
+	local tagColor = "ffcc6a";
 	local tagColorBtn = CreateFrame("Button", nil, settingsPanel);
 	tagColorBtn:SetSize(22, 22);
 	tagColorBtn:SetPoint("LEFT", tagAddInput, "RIGHT", 6, 0);
 	local tagColorTex = tagColorBtn:CreateTexture(nil, "OVERLAY");
-	tagColorTex:SetColorTexture(0.85, 0.78, 0.25, 1);
 	tagColorTex:SetAllPoints(true);
-	tagColorBtn:SetScript("OnClick", function()
-		tagColorIdx = tagColorIdx % #TAG_COLORS + 1;
+	local function SetTagColorHex(hex) -- 必须在 tagColorTex 声明之后定义，才能捕获到它
+		tagColor = hex;
 		tagColorTex:SetColorTexture(
-			tonumber("0x" .. TAG_COLORS[tagColorIdx]:sub(1, 2)) / 255,
-			tonumber("0x" .. TAG_COLORS[tagColorIdx]:sub(3, 4)) / 255,
-			tonumber("0x" .. TAG_COLORS[tagColorIdx]:sub(5, 6)) / 255, 1);
+			tonumber("0x" .. hex:sub(1, 2)) / 255,
+			tonumber("0x" .. hex:sub(3, 4)) / 255,
+			tonumber("0x" .. hex:sub(5, 6)) / 255, 1);
+	end
+	SetTagColorHex(tagColor);
+	tagColorBtn:SetScript("OnClick", function()
+		if not (ColorPickerFrame and ColorPickerFrame.SetupColorPickerAndShow and ColorPickerFrame.GetColorRGB) then
+			return; -- 该客户端没有取色器就保持当前色
+		end
+		local prev = {
+			r = tonumber("0x" .. tagColor:sub(1, 2)) / 255,
+			g = tonumber("0x" .. tagColor:sub(3, 4)) / 255,
+			b = tonumber("0x" .. tagColor:sub(5, 6)) / 255,
+		};
+		ColorPickerFrame:SetupColorPickerAndShow({
+			r = prev.r, g = prev.g, b = prev.b,
+			swatchFunc = function()
+				local r, g, b = ColorPickerFrame:GetColorRGB();
+				SetTagColorHex(("%02x%02x%02x"):format(
+					math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5)));
+			end,
+			cancelFunc = function()
+				SetTagColorHex(("%02x%02x%02x"):format(
+					math.floor(prev.r * 255 + 0.5), math.floor(prev.g * 255 + 0.5), math.floor(prev.b * 255 + 0.5)));
+			end,
+		});
 	end);
 	local tagAddBtn = CreateStyledButton(settingsPanel, "添加", false, 50);
 	tagAddBtn:SetPoint("LEFT", tagColorBtn, "RIGHT", 6, 0);
 	tagAddBtn:SetScript("OnClick", function()
 		local name = tagAddInput:GetText();
-		if name and name ~= "" and TargetList_AddCustomTag(name, TAG_COLORS[tagColorIdx]) then
+		if name and name ~= "" and TargetList_AddCustomTag(name, tagColor) then
 			tagAddInput:SetText("");
 			TargetList_RefreshRows();
 		end
@@ -1936,22 +1982,31 @@ LayoutPanel = function()
 	local bottomPad = math.floor(26 * k + 0.5); -- 羊皮纸边框装饰约占 15px，留够才不压边
 	local w = frame:GetWidth();
 
+	-- 内容列起点：给左侧菜单栏让出一条竖带
+	local contentX = pad + math.floor(38 * k + 0.5);
+
+	-- 左侧菜单栏：标题行以下贴左缘整列
+	frame.menuBar:ClearAllPoints();
+	frame.menuBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -(topH + 2));
+	frame.menuBar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, bottomPad);
+	frame.menuBar:SetWidth(math.floor(38 * k + 0.5));
+
 	-- 标题区：标题独占左侧，右上角只有 ×
 	frame.title:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -pad);
 	frame.close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -pad, -pad);
-	frame.sepLine:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -topH);
+	frame.sepLine:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -topH);
 	frame.sepLine:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -pad, -topH);
 
 	-- 输入行：输入框 + 录入 + 加当前目标
-	frame.inputWrap:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -(topH + gap));
+	frame.inputWrap:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -(topH + gap));
 	frame.inputWrap:SetHeight(inputH);
-	frame.inputWrap:SetWidth(math.max(w - 2 * pad - math.floor(196 * k + 0.5), 80));
+	frame.inputWrap:SetWidth(math.max(w - contentX - pad - math.floor(196 * k + 0.5), 80));
 	frame.inputBox:SetWidth(math.max(frame.inputWrap:GetWidth() - 2 * math.floor(8 * k + 0.5), 60));
 	frame.add:SetPoint("LEFT", frame.inputWrap, "RIGHT", gap, 0);
 	frame.addCur:SetPoint("LEFT", frame.add, "RIGHT", gap, 0);
 
 	-- 页签行：左侧页签，右侧人数
-	frame.tabFound:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -(tabsY));
+	frame.tabFound:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -(tabsY));
 	frame.tabAll:SetPoint("LEFT", frame.tabFound, "RIGHT", gap, 0);
 	frame.countText:ClearAllPoints();
 	-- 人数挂在页签行右端（右缘内收一点），不占底部栏
@@ -1963,24 +2018,25 @@ LayoutPanel = function()
 	if frame.subTabBar and frame.subTabBar:IsShown() then
 		subH = math.floor(22 * k + 0.5);
 		frame.subTabBar:ClearAllPoints();
-		frame.subTabBar:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -(tabsY + rowH));
-		frame.subTabBar:SetWidth(w - 2 * pad);
+		frame.subTabBar:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -(tabsY + rowH));
+		frame.subTabBar:SetWidth(w - contentX - pad);
 		frame.subTabBar:SetHeight(subH);
 	end
 
 	-- 名单滚动区（底部直接留白：扫描按钮已移除，"在附近"页签即是寻访）
 	local scrollY = tabsY + rowH + gap + (subH > 0 and (subH + gap) or 0);
-	frame.scrollFrame:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -scrollY);
+	frame.scrollFrame:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -scrollY);
 	frame.scrollFrame:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -(pad + math.floor(26 * k + 0.5)), bottomPad + rowH + gap);
 
-	-- 底部固定区：字号组在左，收起在右。注意底边锚点的 y 正数才是向上（窗口内），
-	-- 负数会跑到羊皮纸外面；这些元素建在别处，重锚前必须先清旧锚，否则成环被拒
-	frame.minus:ClearAllPoints();
-	frame.minus:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", pad, bottomPad);
-	frame.fontSizeText:ClearAllPoints();
-	frame.fontSizeText:SetPoint("LEFT", frame.minus, "RIGHT", gap, 0);
-	frame.plus:ClearAllPoints();
-	frame.plus:SetPoint("LEFT", frame.fontSizeText, "RIGHT", gap, 0);
+	-- 设置面板与内容列对齐（和名单互斥显示）
+	if frame.settingsPanel then
+		frame.settingsPanel:ClearAllPoints();
+		frame.settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -(topH + gap));
+		frame.settingsPanel:SetWidth(math.max(w - contentX - pad, 100));
+	end
+
+	-- 底部固定区：收起在右。注意底边锚点的 y 正数才是向上（窗口内），
+	-- 负数会跑到羊皮纸外面；建在别处的元素重锚前必须先清旧锚，否则成环被拒
 	frame.collapse:ClearAllPoints();
 	frame.collapse:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -pad, bottomPad);
 
@@ -2212,6 +2268,8 @@ eventFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED");
 eventFrame:RegisterEvent("NAME_PLATE_UNIT_REMOVED");
 eventFrame:RegisterEvent("UPDATE_MOUSEOVER_UNIT");
 eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED");
+eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD");
+eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA");
 eventFrame:SetScript("OnEvent", function(_, event, arg1)
 	if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
 		TargetListDB = TargetListDB or { names = {} };
@@ -2236,6 +2294,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 		if ok then
 			CreateMinimapButton();
 			RefreshScanSecure();
+			-- 定期对账"在附近"：REMOVED 缺席/友方姓名板被关时，名单也能如实减员
+			if C_Timer and C_Timer.NewTicker then
+				C_Timer.NewTicker(2, ReconcileNearby);
+			end
 			print("|cff7fff7f[江湖录]|r 已开启。/tlist 或小地图按钮打开名录；宏「江湖录」已生成，可拖到动作条，或 /tlist bind 键名 绑定快捷键。");
 		else
 			print("|cffff2020[江湖录]|r 界面初始化出错：" .. err);
@@ -2279,6 +2341,18 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			end
 			if not still and frame.nearby then
 				frame.nearby[strupper(name)] = nil; -- 离开视野：静默减员
+			end
+			TargetList_UpdatePill();
+			if frame:IsShown() and frame.filter == "found" then
+				TargetList_ApplyFilter();
+			end
+		end
+	elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+		-- 换区域/过加载屏 = 旧的"附近"作废（短途跑动靠定期对账兜底，跨区必清）
+		if frame and frame.nearby and next(frame.nearby) ~= nil then
+			wipe(frame.nearby);
+			if frame.plateNames then
+				wipe(frame.plateNames);
 			end
 			TargetList_UpdatePill();
 			if frame:IsShown() and frame.filter == "found" then
