@@ -118,6 +118,112 @@ local function IsOnList(name)
 	return lookup[strupper(name)] == true;
 end
 
+-- 备注标签注册表：分组/名字/颜色都在这里，加标签或改样式只动这张表
+local NOTE_TAGS = {
+	{ group = "时空组", items = {
+		{ key = "pos",  label = "当前位置", hex = "7fc8ff" },
+		{ key = "time", label = "时间", hex = "7fc8ff", custom = true },
+	} },
+	{ group = "行为组", items = {
+		{ key = "bully", label = "欺负小号", hex = "ff6a6a" },
+		{ key = "sneak", label = "搞偷袭",   hex = "ffa040" },
+	} },
+};
+
+-- 插入时的快照值：位置取小地图区域名，时间取年月日时分
+local function NoteSnapshot(item)
+	if item.key == "pos" then
+		return (GetMinimapZoneText and GetMinimapZoneText()) or "";
+	end
+	if item.key == "time" then
+		return (date and date("%Y-%m-%d %H:%M")) or "";
+	end
+	return item.label;
+end
+
+-- 渲染备注原文：{标签:快照} -> 按注册表上色的文字（样式改动只动 NOTE_TAGS）
+local function RenderNoteText(raw)
+	if not raw or raw == "" then
+		return nil;
+	end
+	local out = raw:gsub("%{([%w]+):([^}]*)%}", function(key, value)
+		for _, g in ipairs(NOTE_TAGS) do
+			for _, it in ipairs(g.items) do
+				if it.key == key then
+					return ("|cff%s%s|r"):format(it.hex, value);
+				end
+			end
+		end
+		return value;
+	end);
+	return out;
+end
+
+
+
+function TargetList_NoteRenderName(name)
+	if not db.notes then
+		return nil;
+	end
+	return RenderNoteText(db.notes[name]);
+end
+
+-- 编辑框显示 <-> 令牌：框内是友好的 [标签：快照] 形式，存盘换回 {key:快照}
+local function NoteItemByKey(key)
+	for _, g in ipairs(NOTE_TAGS) do
+		for _, it in ipairs(g.items) do
+			if it.key == key then
+				return it;
+			end
+		end
+	end
+	return nil;
+end
+
+local function NoteItemByLabel(label)
+	for _, g in ipairs(NOTE_TAGS) do
+		for _, it in ipairs(g.items) do
+			if it.label == label then
+				return it;
+			end
+		end
+	end
+	return nil;
+end
+
+local function NoteTokenToDisplay(raw)
+	if not raw or raw == "" then
+		return "";
+	end
+	return (raw:gsub("%{([^:}]+):([^}]*)%}", function(key, snap)
+		local it = NoteItemByKey(key);
+		if not it then
+			return "{" .. key .. ":" .. snap .. "}"; -- 未知键保留原文
+		end
+		if it.key == "pos" or it.key == "time" or snap == "" or snap == it.label then
+			return "【" .. snap .. "】";
+		end
+		return "【" .. it.label .. "：" .. snap .. "】";
+	end));
+end
+
+local function NoteDisplayToToken(disp)
+	if not disp or disp == "" then
+		return "";
+	end
+	return (disp:gsub("【([^】]*)】", function(content)
+		local label, snap = content:match("^(.-)：(.-)$");
+		local it = label and NoteItemByLabel(label);
+		if it then
+			return "{" .. it.key .. ":" .. (snap or it.label) .. "}";
+		end
+		if content:match("^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d$") then
+			return "{time:" .. content .. "}";
+		end
+		return "{pos:" .. content .. "}"; -- 其余按当前位置理解（时空样式）
+	end));
+end
+
 -- 单位的全名；无限服对别的玩家返回"名, 姓"两个值，自己的角色全名合在第一个值里。
 -- 注意第二位有时是服务器名而不是姓（social_diary 同款防御），是服务器名就不拼。
 -- 名字被客户端加密读不到时返回 nil
@@ -163,6 +269,23 @@ local function MatchListedName(first, second)
 	end
 	return match;
 end
+
+-- UTF-8 工具：字符计数 / 按字符数定位字节
+local function NoteCharCount(text)
+	local n, i = 0, 1;
+	while i <= #text do
+		local b = string.byte(text, i);
+		if b >= 0xF0 then i = i + 4; elseif b >= 0xE0 then i = i + 3; elseif b >= 0xC0 then i = i + 2; else i = i + 1; end
+		n = n + 1;
+	end
+	return n;
+end
+
+
+
+
+
+
 
 -- 读姓名板：不用点击就能枚举周围所有单位。返回名录中人的全名列表和姓名板总数。
 -- 姓名板帧上常取不到单位令牌（实测 2026-12-05），按标准命名补一个：nameplate1……
@@ -233,6 +356,9 @@ function TargetList_Remove(name)
 		end
 	end
 	RebuildLookup();
+	if db.notes then
+		db.notes[name] = nil;
+	end
 	TargetList_RefreshRows();
 	RefreshScanSecure();
 	print(("|cff7f7f7f[江湖录]|r 已除名：%s"):format(name));
@@ -573,7 +699,7 @@ local function DelWidth()
 end
 
 local function LabelWidth(rowW)
-	return rowW - LabelX() - DelWidth() - 14;
+	return rowW - LabelX() - DelWidth() * 2 - 26;
 end
 
 -- 名单里的文字沿用 GameFontHighlight 的字体和描边，只换成设置的字号
@@ -712,12 +838,10 @@ function TargetList_RefreshRows()
 		-- 行点击按钮：InsecureActionButtonTemplate + type=macro（ForeverGuide "设为目标"
 		-- 同款写法，本机实测可用；SecureActionButtonTemplate 的宏派发对物理点击无效——实测）
 
-		local pick = CreateFrame("Button", nil, row, "InsecureActionButtonTemplate");
+		local pick = CreateFrame("Button", nil, row);
 		pick:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0);
-		pick:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -(DelWidth() + 8), 0);
-		pick:SetAttribute("type", "macro");
-		pick:SetAttribute("macrotext", "/targetexact " .. name);
-		pick:SetAttribute("useOnKeyDown", false);
+		pick:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -(DelWidth() * 2 + 16), 0);
+		pick:EnableMouse(true);
 		pick:RegisterForClicks("LeftButtonUp");
 		pick:SetScript("OnEnter", function()
 			hl:SetAlpha(0.10);
@@ -725,16 +849,58 @@ function TargetList_RefreshRows()
 		pick:SetScript("OnLeave", function()
 			hl:SetAlpha(0);
 		end);
-		pick:SetScript("PostClick", function(b)
-			C_Timer.After(0.3, function()
-				local cur = GetTargetName();
-				if b:IsShown() and cur and strupper(cur) == strupper(name) then
-					return;
+		pick:SetScript("OnClick", function()
+			-- 直接用姓名板令牌选中：不经过任何宏通道（本机宏派发对物理点击不可靠）
+			local token = nil;
+			for t, n in pairs(frame.plateNames or {}) do
+				if strupper(n) == strupper(name) then
+					token = t;
+					break;
 				end
-				print(("|cffffd100[江湖录]|r 点了 %s 但目标没切过去。"):format(name));
-			end);
+			end
+			if token and UnitExists(token) then
+				TargetUnit(token);
+				return;
+			end
+			print(("|cffffd100[江湖录]|r %s 不在附近（姓名板范围内），无法直接选中。"):format(name));
 		end);
 
+		-- 备注按钮：悬停提示渲染后的备注，点击打开编辑器；有备注时文字变亮
+		local hasNote = db.notes and db.notes[name];
+		local noteBtn = CreateFrame("Button", nil, row);
+		noteBtn:SetSize(DelWidth(), rowH - 4);
+		noteBtn:SetPoint("RIGHT", row, "RIGHT", -(DelWidth() + 8), 0);
+		noteBtn:EnableMouse(true);
+		noteBtn:RegisterForClicks("LeftButtonUp");
+		local noteText = noteBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		noteText:SetPoint("CENTER");
+		noteText:SetText("备注");
+		noteText:SetTextColor(unpack(hasNote and BROWN or BROWN_FAINT));
+		SetListFont(noteText);
+		noteBtn:SetScript("OnEnter", function()
+			noteText:SetTextColor(unpack(BROWN));
+			hl:SetAlpha(0.10);
+			GameTooltip:SetOwner(noteBtn, "ANCHOR_LEFT");
+			local rendered = TargetList_NoteRenderName(name);
+			if rendered then
+				GameTooltip:SetText("备注", 0.96, 0.80, 0.40, 1);
+				GameTooltip:AddLine(rendered, 1, 1, 1, 1);
+			else
+				GameTooltip:SetText("备注", 0.96, 0.80, 0.40, 1);
+				GameTooltip:AddLine("点击添加备注", 0.8, 0.8, 0.8, 1);
+			end
+			GameTooltip:Show();
+		end);
+		noteBtn:SetScript("OnLeave", function()
+			noteText:SetTextColor(unpack(hasNote and BROWN or BROWN_FAINT));
+			hl:SetAlpha(0);
+			GameTooltip:Hide();
+		end);
+		noteBtn:SetScript("OnClick", function()
+			TargetList_OpenNoteEditor(name);
+		end);
+
+		-- 删除两段确认：第一次点变"确认"（红底醒目），再点才真删；鼠标移开复原
 		local del = CreateFrame("Button", nil, row);
 		del:SetFrameLevel(row:GetFrameLevel() + 2);
 		del:SetSize(DelWidth(), rowH - 4);
@@ -745,6 +911,12 @@ function TargetList_RefreshRows()
 		delText:SetText("删除");
 		delText:SetTextColor(unpack(BROWN_FAINT));
 		SetListFont(delText);
+		del:EnableMouse(true);
+		del:RegisterForClicks("LeftButtonUp");
+		local delArm = Rounded(del, "BACKGROUND", BRICK, 0.9);
+		delArm:SetAllPoints(true);
+		delArm:SetAlpha(0);
+		local delArmed = false;
 		del:SetScript("OnEnter", function()
 			delText:SetTextColor(unpack(BRICK));
 			hl:SetAlpha(0.18);
@@ -752,8 +924,20 @@ function TargetList_RefreshRows()
 		del:SetScript("OnLeave", function()
 			delText:SetTextColor(unpack(BROWN_FAINT));
 			hl:SetAlpha(0);
+			if delArmed then
+				delArmed = false;
+				delText:SetText("删除");
+				delArm:SetAlpha(0);
+			end
 		end);
 		del:SetScript("OnClick", function()
+			if not delArmed then
+				delArmed = true;
+				delText:SetText("确认");
+				delText:SetTextColor(1, 0.96, 0.85);
+				delArm:SetAlpha(0.9);
+				return;
+			end
 			TargetList_Remove(name);
 		end);
 
@@ -1096,6 +1280,239 @@ local function CreateUI()
 	scan:SetScript("PostClick", ScheduleFinish);
 	frame.scanBtn = scan;
 
+	-- 备注编辑器：屏幕正中，左侧多行输入（令牌原文），右侧分组标签面板，底部保存/取消
+	local editor = CreateFrame("Frame", "TargetListNoteEditor", UIParent);
+	editor:SetSize(560, 336);
+	editor:SetPoint("CENTER", UIParent, "CENTER", 0, 30);
+	editor:SetFrameStrata("TOOLTIP"); -- 必须高于主窗口的 DIALOG 层级，否则整个编辑器被主窗口盖住
+	editor:SetMovable(true);
+	editor:EnableMouse(true);
+	editor:RegisterForDrag("LeftButton");
+	editor:SetScript("OnDragStart", editor.StartMoving);
+	editor:SetScript("OnDragStop", editor.StopMovingOrSizing);
+	Textured(editor, "BORDER", "Parchment.png", PSLICE):SetAllPoints(true);
+	Textured(editor, "OVERLAY", "ParchmentBorder.png", PSLICE):SetAllPoints(true);
+	editor:Hide();
+	tinsert(UISpecialFrames, "TargetListNoteEditor");
+
+	local editorTitle = editor:CreateFontString(nil, "OVERLAY", "SystemFont_Large");
+	editorTitle:SetPoint("TOPLEFT", editor, "TOPLEFT", 20, -18);
+	editorTitle:SetTextColor(unpack(BROWN));
+	frame.editor = editor;
+	frame.editorTitle = editorTitle;
+
+	local editorClose = CreateFrame("Button", nil, editor);
+	editorClose:SetSize(28, 28);
+	editorClose:SetPoint("TOPRIGHT", editor, "TOPRIGHT", -10, -8);
+	local editorCloseText = editorClose:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	editorCloseText:SetPoint("CENTER");
+	editorCloseText:SetText("×");
+	editorCloseText:SetTextColor(unpack(BROWN_FAINT));
+	editorClose:SetScript("OnClick", function()
+		editor:Hide();
+	end);
+
+	-- 备注输入区：Social Diary 同款写法——多行 EditBox 装 ScrollFrame 里，
+	-- 点击滚动区任意位置即聚焦，自由打字和编辑
+	local editScroll = CreateFrame("ScrollFrame", nil, editor);
+	editScroll:SetSize(320, 226);
+	editScroll:SetPoint("TOPLEFT", editor, "TOPLEFT", 18, -58);
+	editScroll:EnableMouse(true);
+	editScroll:EnableMouseWheel(true);
+	editScroll:SetScript("OnMouseDown", function()
+		edit:SetFocus();
+	end);
+	editScroll:SetScript("OnMouseWheel", function(self, delta)
+		local range = self:GetVerticalScrollRange();
+		self:SetVerticalScroll(math.max(0, math.min(range, self:GetVerticalScroll() - delta * 16)));
+	end);
+	local edit = CreateFrame("EditBox", nil, editScroll);
+	edit:SetMultiLine(true);
+	edit:SetAutoFocus(false);
+	edit:SetFontObject(GameFontHighlight);
+	edit:SetTextColor(0, 0, 0, 1); -- 纸底黑字
+	edit:SetWidth(300);
+	edit:SetHeight(220);
+	edit:SetTextInsets(8, 8, 6, 6);
+	edit:SetScript("OnEscapePressed", function(self)
+		self:ClearFocus();
+	end);
+	editScroll:SetScrollChild(edit);
+	frame.editorEdit = edit;
+
+	-- 右侧标签面板：分组标题 + 带色点的标签按钮（点击把 【标签：快照】 插进光标处）
+	local px, py = 356, -62;
+	for _, g in ipairs(NOTE_TAGS) do
+		local head = editor:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		head:SetPoint("TOPLEFT", editor, "TOPLEFT", px, py);
+		head:SetTextColor(unpack(BROWN_DIM));
+		head:SetText(g.group);
+		py = py - 26;
+		for _, it in ipairs(g.items) do
+			local tb = CreateFrame("Button", nil, editor);
+			tb:SetSize(184, 24);
+			tb:SetPoint("TOPLEFT", editor, "TOPLEFT", px, py);
+			local tbBg = Rounded(tb, "BACKGROUND", {0.050, 0.050, 0.070}, 0.70);
+			tbBg:SetAllPoints(true);
+			local dotRGB = {
+				tonumber("0x" .. string.sub(it.hex, 1, 2)) / 255,
+				tonumber("0x" .. string.sub(it.hex, 3, 4)) / 255,
+				tonumber("0x" .. string.sub(it.hex, 5, 6)) / 255,
+			};
+			local dot = tb:CreateTexture(nil, "OVERLAY");
+			dot:SetSize(8, 8);
+			dot:SetPoint("LEFT", tb, "LEFT", 8, 0);
+			dot:SetColorTexture(dotRGB[1], dotRGB[2], dotRGB[3], 1);
+			local tbText = tb:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+			tbText:SetPoint("LEFT", dot, "RIGHT", 6, 0);
+			tbText:SetText(it.label);
+			tbText:SetTextColor(1, 0.96, 0.85);
+			tb:SetScript("OnClick", function()
+				if it.custom then
+					TargetList_ToggleTimePicker();
+					return;
+				end
+				local snap = NoteSnapshot(it);
+				local piece;
+				if it.key == "pos" or it.key == "time" or snap == it.label or snap == "" then
+					piece = "【" .. snap .. "】";
+				else
+					piece = "【" .. it.label .. "：" .. snap .. "】";
+				end
+				local text = edit:GetText() or "";
+				local b = edit:GetCursorPosition() or 0;
+				if b > #text then
+					b = #text;
+				end
+				-- 紧挨另一个标签时补空格隔开，确保标签之间有可点击的间隙
+				if b > 0 and text:sub(b, b) == "】" and piece:sub(1, 3) == "【" then
+					piece = " " .. piece;
+				end
+				if b < #text and text:sub(b + 1, b + 3) == "【" and piece:sub(-3) == "】" then
+					piece = piece .. " ";
+				end
+				edit:SetText(text:sub(1, b) .. piece .. text:sub(b + 1));
+				edit:SetCursorPosition(b + #piece);
+				edit:SetFocus();
+			end);
+			if it.custom then
+				frame.timeCustomBtn = tb;
+			end
+			py = py - 28;
+		end
+		py = py - 10;
+	end
+
+	-- 自定义时间小面板：从"自定义时间"标签下方弹出，年月日时分微调后插入
+	local tp = CreateFrame("Frame", nil, editor);
+	tp:SetSize(200, 122);
+	tp:SetPoint("TOPLEFT", editor, "TOPLEFT", 350, -142);
+	tp:SetFrameLevel(editor:GetFrameLevel() + 10); -- 压在标签按钮之上
+	local tpBg = tp:CreateTexture(nil, "ARTWORK");
+	tpBg:SetColorTexture(0.050, 0.050, 0.070, 1);
+	tpBg:SetAllPoints(true);
+	RoundedBorder(tp, "OVERLAY", {0.850, 0.680, 0.330}, 0.90):SetAllPoints(true);
+	tp:Hide();
+	frame.timePopover = tp;
+
+	local function TimeField(label, x, y, w)
+		local cap = tp:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		cap:SetPoint("TOPLEFT", tp, "TOPLEFT", x, y);
+		cap:SetTextColor(unpack(BROWN_FAINT));
+		cap:SetText(label);
+		local box = CreateFrame("EditBox", nil, tp);
+		box:SetSize(w, 18);
+		box:SetPoint("TOPLEFT", tp, "TOPLEFT", x + 26, y - 2);
+		Rounded(box, "BACKGROUND", INPUT_TINT, 1):SetAllPoints(true);
+		box:SetFontObject(GameFontHighlight);
+		box:SetAutoFocus(false);
+		box:SetScript("OnEscapePressed", function(self)
+			self:ClearFocus();
+		end);
+		return box;
+	end
+	tp.year = TimeField("年", 10, -10, 44);
+	tp.month = TimeField("月", 104, -10, 30);
+	tp.day = TimeField("日", 160, -10, 30);
+	tp.hour = TimeField("时", 10, -44, 30);
+	tp.min = TimeField("分", 104, -44, 30);
+
+	local tpInsert = CreateFrame("Button", nil, tp);
+	tpInsert:SetSize(64, 22);
+	tpInsert:SetPoint("BOTTOMRIGHT", tp, "BOTTOMRIGHT", -8, 6);
+	Rounded(tpInsert, "BACKGROUND", BRICK, 0.90):SetAllPoints(true);
+	local tpInsertText = tpInsert:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	tpInsertText:SetPoint("CENTER");
+	tpInsertText:SetText("插入");
+	frame.timeInsertBtn = tpInsert;
+	frame.timeY = tp.year;
+	frame.timeM = tp.month;
+	frame.timeD = tp.day;
+	frame.timeH = tp.hour;
+	frame.timeMin = tp.min;
+	tpInsert:SetScript("OnClick", function()
+		local function num(v, lo, hi, dflt)
+			local x = tonumber(v);
+			if not x then
+				return dflt;
+			end
+			return math.max(lo, math.min(hi, x));
+		end
+		local stamp = string.format("%02d-%02d-%02d %02d:%02d",
+			num(tp.year:GetText(), 0, 99, 26),
+			num(tp.month:GetText(), 1, 12, 1),
+			num(tp.day:GetText(), 1, 31, 1),
+			num(tp.hour:GetText(), 0, 23, 0),
+			num(tp.min:GetText(), 0, 59, 0));
+		local text = edit:GetText() or "";
+		local b = edit:GetCursorPosition() or 0;
+		if b > #text then
+			b = #text;
+		end
+		local piece = "【" .. stamp .. "】";
+		if b > 0 and text:sub(b, b) == "】" then
+			piece = " " .. piece;
+		end
+		if b < #text and text:sub(b + 1, b + 3) == "【" then
+			piece = piece .. " ";
+		end
+		edit:SetText(text:sub(1, b) .. piece .. text:sub(b + 1));
+		edit:SetCursorPosition(b + #piece);
+		tp:Hide();
+		edit:SetFocus();
+	end);
+	local tpCancel = CreateFrame("Button", nil, tp);
+	tpCancel:SetSize(52, 22);
+	tpCancel:SetPoint("BOTTOMLEFT", tp, "BOTTOMLEFT", 8, 6);
+	Rounded(tpCancel, "BACKGROUND", {0.300, 0.230, 0.150}, 0.90):SetAllPoints(true);
+	local tpCancelText = tpCancel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	tpCancelText:SetPoint("CENTER");
+	tpCancelText:SetText("取消");
+	tpCancel:SetScript("OnClick", function()
+		tp:Hide();
+	end);
+
+	-- 底部：保存 / 取消
+	local editorSave = CreateStyledButton(editor, "保存", true, 84);
+	editorSave:SetPoint("BOTTOMRIGHT", editor, "BOTTOMRIGHT", -16, 14);
+	editorSave:SetScript("OnClick", function()
+		local t = strtrim(NoteDisplayToToken(frame.editorEdit:GetText() or ""));
+		if t ~= "" then
+			db.notes[frame.editorName] = t;
+		else
+			db.notes[frame.editorName] = nil;
+		end
+		editor:Hide();
+		TargetList_RefreshRows();
+	end);
+	local editorCancel = CreateStyledButton(editor, "取消", false, 84);
+	editorCancel:SetPoint("RIGHT", editorSave, "LEFT", -8, 0);
+	editorCancel:SetScript("OnClick", function()
+		editor:Hide();
+	end);
+	frame.editorSave = editorSave;
+	frame.editorCancel = editorCancel;
+
 	-- 右下角缩放把手：按住拖动即可调整窗口大小
 	local grip = CreateFrame("Button", nil, frame);
 	grip:SetSize(20, 20);
@@ -1233,7 +1650,7 @@ LayoutPanel = function()
 	local rowH = RowHeight();
 	local inputH = rowH + 2;
 	local topH = pad + titleH + math.floor(6 * k + 0.5);
-	local tabsY = topH + inputH + gap;
+	local tabsY = topH + inputH + gap + math.floor(10 * k + 0.5); -- 输入区和名单区之间的空带
 	local bottomPad = math.floor(26 * k + 0.5); -- 羊皮纸边框装饰约占 15px，留够才不压边
 	local w = frame:GetWidth();
 
@@ -1255,7 +1672,7 @@ LayoutPanel = function()
 	frame.tabFound:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -(tabsY));
 	frame.tabAll:SetPoint("LEFT", frame.tabFound, "RIGHT", gap, 0);
 	frame.countText:ClearAllPoints();
-	frame.countText:SetPoint("RIGHT", frame, "RIGHT", -pad, -(tabsY + rowH / 2));
+	frame.countText:SetPoint("RIGHT", frame.collapse, "LEFT", -gap, 0);
 	frame.countText:SetWidth(math.floor(90 * k + 0.5));
 
 	-- 名单滚动区（底部直接留白：扫描按钮已移除，"在附近"页签即是寻访）
@@ -1374,6 +1791,37 @@ function TargetList_Toggle()
 	end
 end
 
+-- 自定义时间小面板的开关：打开时预填当前时间
+function TargetList_ToggleTimePicker()
+	local tp = frame and frame.timePopover;
+	if not tp then
+		return;
+	end
+	if tp:IsShown() then
+		tp:Hide();
+		return;
+	end
+	local stamp = (date and date("%Y-%m-%d %H:%M")) or "";
+	tp.year:SetText(stamp:match("^%d%d(%d%d)") or ""); -- 只显示后两位
+	tp.month:SetText(stamp:match("%-(%d%d)%-") or "");
+	tp.day:SetText(stamp:match("%-(%d%d)%s") or "");
+	tp.hour:SetText(stamp:match("%s(%d%d):") or "");
+	tp.min:SetText(stamp:match(":(%d%d)$") or "");
+	tp:Show();
+end
+
+-- 打开某位故人的备注编辑器
+function TargetList_OpenNoteEditor(name)
+	if not frame or not frame.editorEdit then
+		return;
+	end
+	frame.editorName = name;
+	frame.editorTitle:SetText(("备注：%s"):format(name));
+	frame.editorEdit:SetText(NoteTokenToDisplay(db.notes and db.notes[name] or ""));
+	frame.editor:Show();
+	frame.editorEdit:SetFocus();
+end
+
 -- 横幅设置模式：常显 + 绿边 + 可拖动，右键横幅或再输一次命令完成
 function TargetList_SetBannerEditMode(on)
 	if not frame or not frame.alertHolder then
@@ -1411,6 +1859,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 	if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
 		TargetListDB = TargetListDB or { names = {} };
 		db = TargetListDB;
+		db.notes = db.notes or {};
 		baseFontSize = BaseFontSize();
 		db.fontSize = db.fontSize or baseFontSize;
 		RebuildLookup();
