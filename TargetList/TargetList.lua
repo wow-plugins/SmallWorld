@@ -318,6 +318,33 @@ end
 -- 数据操作
 ------------------------------------------------------------------------
 
+-- 自定义标签：用户在设置页创建，存 db.customTags；故人绑定的标签存 db.nameTags
+-- 格式：customTags = { { name = "标签名", hex = "ff6a6a" }, ... }
+--       nameTags   = { ["故人名"] = "标签名" }
+
+local function GetCustomTags()
+	return db.customTags or {};
+end
+
+-- 渲染一个标签文字（带注册表颜色），找不到就用暗棕
+local function TagColoredText(tagName, text)
+	for _, ct in ipairs(GetCustomTags()) do
+		if ct.name == tagName then
+			return "|cff" .. ct.hex .. (text or tagName) .. "|r";
+		end
+	end
+	return text or tagName;
+end
+
+-- 标签列表（用于渲染和下拉框）
+local function GetTagList()
+	local tags = {};
+	for _, ct in ipairs(db.customTags or {}) do
+		tags[#tags + 1] = ct;
+	end
+	return tags;
+end
+
 function TargetList_AddName(text)
 	if not db then
 		return;
@@ -831,9 +858,43 @@ function TargetList_RefreshRows()
 		label:SetWidth(LabelWidth(rowW));
 		label:SetJustifyH("LEFT");
 		label:SetTextColor(unpack(BROWN));
-		label:SetText(name);
 		SetListFont(label);
 		row.label = label;
+		local tagText = db.nameTags and db.nameTags[name];
+		row.tagText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		row.tagText:SetPoint("LEFT", label, "RIGHT", 6, 0);
+		row.tagText:SetTextColor(1, 1, 1, 1);
+		if tagText then
+			row.tagText:SetText(TagColoredText(tagText, "‹" .. tagText .. "›"));
+		end
+		SetListFont(row.tagText);
+		-- 左键点标签文字切换 / 右键清除
+		row.tagBtn = CreateFrame("Button", nil, row);
+		row.tagBtn:SetSize(14, 14);
+		row.tagBtn:SetPoint("LEFT", label, "RIGHT", 4, 0);
+		row.tagBtn:EnableMouse(true);
+		row.tagBtn:SetScript("OnClick", function(b, button)
+			if button == "RightButton" then
+				TargetList_SetRowTagNamed(name, nil);
+				row.tagText:SetText("");
+			else
+				local tags = GetTagList();
+				if #tags == 0 then return end
+				local cur = db.nameTags and db.nameTags[name];
+				local nextIdx = 1;
+				for i, ct in ipairs(tags) do
+					if ct.name == cur then
+						nextIdx = i % #tags + 1;
+						break;
+					end
+				end
+				TargetList_SetRowTagNamed(name, tags[nextIdx].name);
+				row.tagText:SetText(TagColoredText(tags[nextIdx].name, "‹" .. tags[nextIdx].name .. "›"));
+			end
+			TargetList_RefreshSubTabs();
+		end);
+		label:SetTextColor(unpack(BROWN));
+		label:SetText(name);
 
 		-- 行点击按钮：InsecureActionButtonTemplate + type=macro（ForeverGuide "设为目标"
 		-- 同款写法，本机实测可用；SecureActionButtonTemplate 的宏派发对物理点击无效——实测）
@@ -944,6 +1005,7 @@ function TargetList_RefreshRows()
 		rows[#rows + 1] = row;
 	end
 
+	TargetList_RefreshSubTabs();
 	TargetList_ApplyFilter();
 end
 
@@ -960,6 +1022,74 @@ function TargetList_StepFontSize(delta)
 	TargetList_RefreshRows();
 end
 
+-- 标签过滤子页签：动态收集名单在用的标签，首位「全部」；无标签或设置页时整行隐藏
+function TargetList_RefreshSubTabs()
+	if not frame or not frame.subTabBar then
+		return;
+	end
+	for _, o in ipairs({ frame.subTabBar:GetChildren() }) do
+		o:Hide();
+		o:SetParent(nil);
+	end
+	local seen, order = {}, {};
+	for _, name in ipairs(db.names) do
+		local tag = db.nameTags and db.nameTags[name];
+		if tag and not seen[tag] then
+			seen[tag] = true;
+			order[#order + 1] = tag;
+		end
+	end
+	local wasShown = frame.subTabBar:IsShown();
+	frame.subTabBar:SetShown(frame.activePage ~= "settings" and #order > 0);
+	if wasShown ~= frame.subTabBar:IsShown() and not InCombatLockdown() then
+		LayoutPanel(); -- 子页签行出现/消失，名单区要跟着挪
+	end
+	if #order == 0 then
+		return;
+	end
+	local k = db.fontSize / baseFontSize;
+	local x = 0;
+	local function chip(label, colored, active, onClick)
+		local b = CreateFrame("Button", nil, frame.subTabBar);
+		b:SetPoint("LEFT", frame.subTabBar, "LEFT", x, 0);
+		b:SetHeight(math.floor(18 * k + 0.5));
+		local txt = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		txt:SetPoint("LEFT", 6, 0);
+		txt:SetJustifyH("LEFT");
+		txt:SetText(colored and TagColoredText(label, label) or label);
+		txt:SetTextColor(unpack(BROWN));
+		b:SetFontString(txt);
+		b:SetWidth(txt:GetWidth() + 14);
+		if active then
+			local bg = Rounded(b, "BACKGROUND", BROWN, 1);
+			bg:SetAllPoints(true);
+			bg:SetAlpha(0.18);
+		end
+		b:EnableMouse(true);
+		b:RegisterForClicks("LeftButtonUp");
+		b:SetScript("OnClick", onClick);
+		x = x + b:GetWidth() + math.floor(10 * k + 0.5);
+	end
+	chip("全部", false, frame.tagFilter == nil, function()
+		frame.tagFilter = nil;
+		TargetList_RefreshSubTabs();
+		TargetList_ApplyFilter();
+	end);
+	for _, tagName in ipairs(order) do
+		local tag = tagName;
+		chip(tag, true, frame.tagFilter == tag, function()
+			-- 再点一次取消过滤（不能写 `x and nil or tag`——恒为 tag）
+			if frame.tagFilter == tag then
+				frame.tagFilter = nil;
+			else
+				frame.tagFilter = tag;
+			end
+			TargetList_RefreshSubTabs();
+			TargetList_ApplyFilter();
+		end);
+	end
+end
+
 -- 按当前视图摆放名单行：全部，或只留"在附近"的人。
 -- 只动行容器（普通框架）的显示和位置，战斗中也能切换
 function TargetList_ApplyFilter()
@@ -971,7 +1101,8 @@ function TargetList_ApplyFilter()
 	local shown = 0;
 	frame.visibleNames = {};
 	for _, row in ipairs(rows) do
-		local visible = not isFound or frame.nearby[strupper(row.name)] ~= nil;
+		local tagOk = not frame.tagFilter or (db.nameTags and db.nameTags[row.name] == frame.tagFilter);
+		local visible = (not isFound or frame.nearby[strupper(row.name)] ~= nil) and tagOk;
 		row:SetShown(visible);
 		if visible then
 			shown = shown + 1;
@@ -1135,6 +1266,149 @@ local function CreateUI()
 	RegText(collapse.label, baseFontSize);
 	frame.collapse = collapse;
 
+	-- 左侧菜单栏：名单 / 设置
+	local menuBar = CreateFrame("Frame", nil, frame);
+	menuBar:SetSize(36, 200);
+	menuBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -50);
+	local btnList = CreateFrame("Button", nil, menuBar);
+	btnList:SetSize(32, 28);
+	btnList:SetPoint("TOPLEFT", menuBar, "TOPLEFT", 2, 4);
+	local btnListText = btnList:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	btnListText:SetPoint("CENTER");
+	btnListText:SetText("名单");
+	btnListText:SetTextColor(unpack(BROWN));
+	btnList:SetScript("OnClick", function()
+		frame.activePage = "list";
+		TargetList_SwitchPage();
+	end);
+	frame.btnList = btnList;
+	frame.btnListText = btnListText;
+	local btnSettings = CreateFrame("Button", nil, menuBar);
+	btnSettings:SetSize(32, 28);
+	btnSettings:SetPoint("TOPLEFT", btnList, "BOTTOMLEFT", 0, 4);
+	local btnSettingsText = btnSettings:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	btnSettingsText:SetPoint("CENTER");
+	btnSettingsText:SetText("设置");
+	btnSettingsText:SetTextColor(unpack(BROWN));
+	btnSettings:SetScript("OnClick", function()
+		frame.activePage = "settings";
+		TargetList_SwitchPage();
+	end);
+	frame.btnSettings = btnSettings;
+	frame.btnSettingsText = btnSettingsText;
+	frame.activePage = "list";
+
+	-- 设置面板：字号 + 标签管理（在名单内容区上方，互斥显示）
+	local settingsPanel = CreateFrame("Frame", nil, frame);
+	settingsPanel:SetSize(frame:GetWidth() - 52, 200);
+	settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", 52, -56);
+	frame.settingsPanel = settingsPanel;
+
+	-- 设置内容：字号
+	local settingsFontLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	settingsFontLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -10);
+	settingsFontLabel:SetTextColor(unpack(BROWN_DIM));
+	settingsFontLabel:SetText("字号");
+	local settingsMinus = CreateStyledButton(settingsPanel, "-", false, 26);
+	settingsMinus:SetPoint("LEFT", settingsFontLabel, "RIGHT", 8, 0);
+	settingsMinus:SetScript("OnClick", function()
+		TargetList_StepFontSize(-1);
+	end);
+	local settingsPlus = CreateStyledButton(settingsPanel, "+", false, 26);
+	settingsPlus:SetPoint("LEFT", settingsMinus, "RIGHT", 8, 0);
+	settingsPlus:SetScript("OnClick", function()
+		TargetList_StepFontSize(1);
+	end);
+	frame.settingsFontLabel = settingsFontLabel;
+	frame.settingsMinus = settingsMinus;
+	frame.settingsPlus = settingsPlus;
+
+	-- 设置内容：标签管理
+	local tagMgrLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	tagMgrLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -40);
+	tagMgrLabel:SetTextColor(unpack(BROWN_DIM));
+	tagMgrLabel:SetText("标签管理");
+	local tagAddInput = CreateFrame("EditBox", nil, settingsPanel);
+	tagAddInput:SetSize(120, 22);
+	tagAddInput:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -60);
+	Rounded(tagAddInput, "BACKGROUND", INPUT_TINT, 1):SetAllPoints(true);
+	tagAddInput:SetFontObject(GameFontHighlight);
+	tagAddInput:SetTextColor(0, 0, 0, 1);
+	tagAddInput:SetAutoFocus(false);
+	tagAddInput:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
+	local tagAddColor = "ffcc6a";
+	local TAG_COLORS = { "ff6a6a", "ffa040", "ffcc6a", "7fc8ff", "6aff6a", "cc6aff" };
+	local tagColorIdx = 3;
+	local tagColorBtn = CreateFrame("Button", nil, settingsPanel);
+	tagColorBtn:SetSize(22, 22);
+	tagColorBtn:SetPoint("LEFT", tagAddInput, "RIGHT", 6, 0);
+	local tagColorTex = tagColorBtn:CreateTexture(nil, "OVERLAY");
+	tagColorTex:SetColorTexture(0.85, 0.78, 0.25, 1);
+	tagColorTex:SetAllPoints(true);
+	tagColorBtn:SetScript("OnClick", function()
+		tagColorIdx = tagColorIdx % #TAG_COLORS + 1;
+		tagColorTex:SetColorTexture(
+			tonumber("0x" .. TAG_COLORS[tagColorIdx]:sub(1, 2)) / 255,
+			tonumber("0x" .. TAG_COLORS[tagColorIdx]:sub(3, 4)) / 255,
+			tonumber("0x" .. TAG_COLORS[tagColorIdx]:sub(5, 6)) / 255, 1);
+	end);
+	local tagAddBtn = CreateStyledButton(settingsPanel, "添加", false, 50);
+	tagAddBtn:SetPoint("LEFT", tagColorBtn, "RIGHT", 6, 0);
+	tagAddBtn:SetScript("OnClick", function()
+		local name = tagAddInput:GetText();
+		if name and name ~= "" and TargetList_AddCustomTag(name, TAG_COLORS[tagColorIdx]) then
+			tagAddInput:SetText("");
+			TargetList_RefreshRows();
+		end
+	end);
+	frame.tagAddInput = tagAddInput;
+
+	-- 标签列表（设置面板内，滚动显示）
+	local tagListScroll = CreateFrame("ScrollFrame", nil, settingsPanel, "UIPanelScrollFrameTemplate");
+	tagListScroll:SetSize(200, 80);
+	tagListScroll:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -88);
+	local tagListChild = CreateFrame("Frame", nil, tagListScroll);
+	tagListChild:SetSize(190, 1);
+	tagListScroll:SetScrollChild(tagListChild);
+	frame.tagListChild = tagListChild;
+	local function RefreshTagList()
+		for _, o in ipairs({ tagListChild:GetChildren() }) do
+			o:Hide(); o:SetParent(nil);
+		end
+		local y = 0;
+		for i, ct in ipairs(db.customTags or {}) do
+			local row = CreateFrame("Frame", nil, tagListChild);
+			row:SetSize(190, 22);
+			row:SetPoint("TOPLEFT", tagListChild, "TOPLEFT", 0, -y);
+			local dot = row:CreateTexture(nil, "OVERLAY");
+			dot:SetSize(10, 10);
+			dot:SetPoint("LEFT", row, "LEFT", 4, 0);
+			dot:SetColorTexture(
+				tonumber("0x" .. ct.hex:sub(1, 2)) / 255,
+				tonumber("0x" .. ct.hex:sub(3, 4)) / 255,
+				tonumber("0x" .. ct.hex:sub(5, 6)) / 255, 1);
+			local txt = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+			txt:SetPoint("LEFT", dot, "RIGHT", 6, 0);
+			txt:SetText(ct.name);
+			txt:SetTextColor(0, 0, 0, 1);
+			local delBtn = CreateFrame("Button", nil, row);
+			delBtn:SetSize(20, 20);
+			delBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0);
+			local delTxt = delBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+			delTxt:SetPoint("CENTER");
+			delTxt:SetText("×");
+			delTxt:SetTextColor(1, 0.4, 0.4);
+			delBtn:SetScript("OnClick", function()
+				TargetList_RemoveCustomTag(ct.name);
+				RefreshTagList();
+				TargetList_RefreshRows();
+			end);
+			y = y + 24;
+		end
+	end
+	frame.RefreshTagList = RefreshTagList;
+	RefreshTagList();
+
 	-- 标题下的棕色细分隔线
 	local line = frame:CreateTexture(nil, "OVERLAY");
 	line:SetColorTexture(LIGHTBROWN[1], LIGHTBROWN[2], LIGHTBROWN[3], 0.45);
@@ -1224,13 +1498,15 @@ local function CreateUI()
 		OpenBatch();
 	end);
 	tabFound:SetScript("PostClick", function()
-		frame.filter = "found"; -- 页签的本职：点击即切到"在附近"视图（0 命中也切）
+		frame.filter = "found";
 		TargetList_ApplyFilter();
 		ScheduleFinish();
 	end);
 	local tabAll = CreateStyledButton(frame, "全部", true, 56);
 	tabAll:SetScript("OnClick", function()
 		frame.filter = "all";
+		frame.tagFilter = nil; -- 切"全部"时同时重置标签过滤
+		TargetList_RefreshSubTabs();
 		TargetList_ApplyFilter();
 	end);
 	frame.tabAll = tabAll;
@@ -1239,6 +1515,12 @@ local function CreateUI()
 	RegText(tabFound.label, baseFontSize);
 	RegButton(tabAll, 56, 26);
 	RegText(tabAll.label, baseFontSize);
+
+	-- 标签过滤子页签行：动态生成（有标签才显示），行内点击过滤名单
+	local subTabBar = CreateFrame("Frame", nil, frame);
+	subTabBar:SetHeight(20);
+	subTabBar:Hide();
+	frame.subTabBar = subTabBar;
 
 	-- 名录滚动列表（底部锚在寻访按钮上方，随窗口缩放）
 	local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate");
@@ -1672,11 +1954,22 @@ LayoutPanel = function()
 	frame.tabFound:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -(tabsY));
 	frame.tabAll:SetPoint("LEFT", frame.tabFound, "RIGHT", gap, 0);
 	frame.countText:ClearAllPoints();
-	frame.countText:SetPoint("RIGHT", frame.collapse, "LEFT", -gap, 0);
+	-- 人数挂在页签行右端（右缘内收一点），不占底部栏
+	frame.countText:SetPoint("RIGHT", frame, "RIGHT", -(pad + math.floor(8 * k + 0.5)), -(tabsY + math.floor(13 * k + 0.5)));
 	frame.countText:SetWidth(math.floor(90 * k + 0.5));
 
+	-- 标签子页签行：锚在页签行下；显示时名单区整体下移一行
+	local subH = 0;
+	if frame.subTabBar and frame.subTabBar:IsShown() then
+		subH = math.floor(22 * k + 0.5);
+		frame.subTabBar:ClearAllPoints();
+		frame.subTabBar:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -(tabsY + rowH));
+		frame.subTabBar:SetWidth(w - 2 * pad);
+		frame.subTabBar:SetHeight(subH);
+	end
+
 	-- 名单滚动区（底部直接留白：扫描按钮已移除，"在附近"页签即是寻访）
-	local scrollY = tabsY + rowH + gap;
+	local scrollY = tabsY + rowH + gap + (subH > 0 and (subH + gap) or 0);
 	frame.scrollFrame:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -scrollY);
 	frame.scrollFrame:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -(pad + math.floor(26 * k + 0.5)), bottomPad + rowH + gap);
 
@@ -1811,6 +2104,70 @@ function TargetList_ToggleTimePicker()
 end
 
 -- 打开某位故人的备注编辑器
+-- 添加自定义标签
+function TargetList_AddCustomTag(name, hex)
+	if not name or name == "" then return false end
+	for _, ct in ipairs(db.customTags) do
+		if ct.name == name then return false end
+	end
+	db.customTags[#db.customTags + 1] = { name = name, hex = hex or "ffcc6a" };
+	return true
+end
+
+-- 删除自定义标签（同步清除故人绑定）
+function TargetList_RemoveCustomTag(tagName)
+	for i = #db.customTags, 1, -1 do
+		if db.customTags[i].name == tagName then
+			table.remove(db.customTags, i);
+		end
+	end
+	for name, tag in pairs(db.nameTags) do
+		if tag == tagName then
+			db.nameTags[name] = nil;
+		end
+	end
+end
+
+-- 修改标签颜色
+function TargetList_SetTagColor(tagName, hex)
+	for _, ct in ipairs(db.customTags) do
+		if ct.name == tagName then
+			ct.hex = hex;
+			return;
+		end
+	end
+end
+
+-- 给故人设置标签
+function TargetList_SetRowTagNamed(name, tagName)
+	db.nameTags = db.nameTags or {};
+	db.nameTags[name] = tagName;
+end
+
+-- 页签切换：名单 / 设置
+function TargetList_SwitchPage()
+	if not frame or not frame.settingsPanel then return end
+	local isSettings = frame.activePage == "settings";
+	-- 名单内容控件
+	if frame.inputWrap then frame.inputWrap:SetShown(not isSettings); end
+	if frame.add then frame.add:SetShown(not isSettings); end
+	if frame.addCur then frame.addCur:SetShown(not isSettings); end
+	if frame.tabAll then frame.tabAll:SetShown(not isSettings); end
+	if frame.tabFound then frame.tabFound:SetShown(not isSettings); end
+	if frame.scrollFrame then frame.scrollFrame:SetShown(not isSettings); end
+	if frame.countText then frame.countText:SetShown(not isSettings); end
+	if frame.collapse then frame.collapse:SetShown(not isSettings); end
+	if frame.sepLine then frame.sepLine:SetShown(not isSettings); end
+	-- 设置面板
+	if frame.settingsPanel then frame.settingsPanel:SetShown(isSettings); end
+	if frame.tagListChild then frame.tagListChild:SetShown(isSettings); end
+	-- 菜单按钮高亮
+	frame.btnListText:SetTextColor(unpack(not isSettings and BROWN or BROWN_FAINT));
+	frame.btnSettingsText:SetTextColor(unpack(isSettings and BROWN or BROWN_FAINT));
+	TargetList_RefreshSubTabs();
+	LayoutPanel();
+end
+
 function TargetList_OpenNoteEditor(name)
 	if not frame or not frame.editorEdit then
 		return;
@@ -1860,6 +2217,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 		TargetListDB = TargetListDB or { names = {} };
 		db = TargetListDB;
 		db.notes = db.notes or {};
+		db.customTags = db.customTags or {};
+		db.nameTags = db.nameTags or {};
 		baseFontSize = BaseFontSize();
 		db.fontSize = db.fontSize or baseFontSize;
 		RebuildLookup();
