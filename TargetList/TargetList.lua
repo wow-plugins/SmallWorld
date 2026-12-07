@@ -1953,10 +1953,12 @@ local function CreateUI()
 	frame.inputWrap = inputWrap;
 	frame.inputBox = input;
 
+	frame.placeholder = placeholder;
 	local function UpdatePlaceholder()
-		placeholder:SetShown(input:GetText() == "");
+		placeholder:SetShown(input:GetText() == "" and not frame.compact); -- 简洁模式：窄窗不放占位文字
 	end
 	input:SetScript("OnTextChanged", UpdatePlaceholder);
+	frame.UpdatePlaceholder = UpdatePlaceholder; -- 简洁模式切换时由 ApplyCompact 调用
 	input:SetScript("OnEscapePressed", function(self)
 		self:ClearFocus();
 	end);
@@ -2650,6 +2652,9 @@ end
 function TargetList_ApplyCompact()
 	if frame and frame.addCur then
 		frame.addCur:SetShown(frame.activePage ~= "settings" and not frame.compact);
+	end
+	if frame and frame.UpdatePlaceholder then
+		frame.UpdatePlaceholder(); -- 简洁模式：输入框不放占位文字
 	end
 end
 
