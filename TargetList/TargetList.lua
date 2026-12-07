@@ -246,7 +246,12 @@ end
 
 -- 名字匹配：三层兜底（ForeverGuide 稀有怪检测同款形状防御）。返回名录里的全名或 nil
 local function MatchListedName(first, second)
-	if not first or first == "" or issecretvalue(first) then
+	if not first or first == "" then
+		return nil;
+	end
+	-- 秘密值守卫：issecretvalue 在部分客户端版本可能不存在（调用 nil 直接报错），先验存在
+	if issecretvalue and issecretvalue(first) then
+		db.secretSkips = (db.secretSkips or 0) + 1;
 		return nil;
 	end
 	if second and second ~= "" and not issecretvalue(second) and not (GetRealmName() and second == GetRealmName()) then
@@ -2768,7 +2773,19 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 	elseif event == "NAME_PLATE_UNIT_ADDED" then
 		-- 进入：查名单 → 记"令牌 -> 名字"映射 → 进"在附近"
 		if db and frame and frame.plateNames and arg1 then
-			local name = MatchListedName(UnitName(arg1));
+			local first, second = UnitName(arg1);
+			local name = MatchListedName(first, second);
+			if frame.debugUntil and GetTime() < frame.debugUntil then
+				local sv = "?";
+				if issecretvalue then
+					local ok, r = pcall(issecretvalue, first);
+					sv = ok and tostring(r) or ("调用出错：" .. tostring(r));
+				else
+					sv = "客户端没有 issecretvalue 这个接口";
+				end
+				print(("|cff7f7f7f[江湖录·诊断]|r 姓名板 %s 出现：名字=%s/%s 秘密值=%s 匹配=%s"):format(
+					tostring(arg1), tostring(first), tostring(second), sv, tostring(name)));
+			end
 			if name then
 				local prev = frame.plateNames[arg1];
 				if prev and strupper(prev) ~= strupper(name) then
@@ -2859,6 +2876,10 @@ SlashCmdList["TARGETLIST"] = function(msg)
 		if GetScreenWidth then
 			print(("|cffffd100[江湖录]|r 屏幕=%dx%d 窗口宽度上限=%d（80%%）"):format(GetScreenWidth(), GetScreenHeight and GetScreenHeight() or 0, frame and frame.maxWindowWidth or 0));
 		end
+		print(("|cffffd100[江湖录]|r issecretvalue 接口：%s；本轮因秘密值跳过的匹配 %d 次"):format(
+			issecretvalue and "存在" or "不存在", db and db.secretSkips or 0));
+		frame.debugUntil = (GetTime and GetTime() or 0) + 60; -- 接下来 60 秒，姓名板出现时打印诊断行
+		print("|cffffd100[江湖录]|r 诊断模式 60 秒：现在走到目标附近让它出现在屏幕上，看聊天栏的诊断行。");
 		local chunks = (frame and frame.scanChunks) or {};
 		local macro = frame and frame.scanBtn and frame.scanBtn:GetAttribute("macrotext") or "";
 		print(("|cffffd100[江湖录]|r 共 %d 批；扫描按钮的宏：%s"):format(#chunks, macro ~= "" and macro or "（空）"));
