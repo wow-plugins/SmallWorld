@@ -393,6 +393,19 @@ function TargetList_AddName(text)
 	end
 	db.names[#db.names + 1] = name;
 	RebuildLookup();
+	-- 录入瞬间补扫当前姓名板：人在 40 码内时其姓名板早已出现，不会再有 ADDED 事件。
+	-- 主动补一次在场判定（顺带补记令牌，离场照常减员），"在附近"立刻包含他
+	if frame and C_NamePlate and C_NamePlate.GetNamePlates then
+		for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
+			local unit = plate.namePlateUnitToken;
+			if type(unit) == "string" and unit ~= "" then
+				local matched = MatchListedName(UnitName(unit));
+				if matched then
+					TargetList_NoteNearby(matched, unit);
+				end
+			end
+		end
+	end
 	if frame and frame.filter == "found" and not frame.nearby[strupper(name)] then
 		frame.filter = "all"; -- 刚录入的人多半不在附近，切到"全部"让他可见
 	end
