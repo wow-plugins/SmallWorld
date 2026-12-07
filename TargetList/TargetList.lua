@@ -824,6 +824,10 @@ local function TagZone(rowW)
 end
 
 local function LabelWidth(rowW)
+	-- 简洁模式：整行宽度都给名字
+	if frame and frame.compact then
+		return rowW - LabelX();
+	end
 	-- 名字列 = 行宽 - 序号列 - 三槽位（标签/备注/删除）及其缝隙 - 标签预留区
 	return rowW - LabelX() - (2 * SlotWidth(rowW) + 3 * SlotGap(rowW)) - TagZone(rowW);
 end
@@ -1097,6 +1101,14 @@ function TargetList_RefreshRows()
 			end
 			TargetList_Remove(name);
 		end);
+
+		if frame.compact then
+			-- 简洁模式：只展示名字，右侧三槽位整列隐藏
+			row.tagBtn:Hide();
+			row.tagText:Hide();
+			noteBtn:Hide();
+			del:Hide();
+		end
 
 		rows[#rows + 1] = row;
 	end
@@ -1395,7 +1407,11 @@ function TargetList_ApplyFilter()
 		end
 	end
 	child:SetHeight(math.max(shown * RowHeight() + 8, 1));
-	frame.countText:SetText(isFound and ("在附近 %d 人"):format(shown) or ("共 %d 人"):format(#db.names));
+	if frame.compact then
+		frame.countText:SetText(tostring(isFound and shown or #db.names)); -- 简洁模式：只显示数字
+	else
+		frame.countText:SetText(isFound and ("在附近 %d 人"):format(shown) or ("共 %d 人"):format(#db.names));
+	end
 	frame.emptyText:SetShown(isFound and shown == 0);
 	SetButtonPrimary(frame.tabAll, not isFound);
 	SetButtonPrimary(frame.tabFound, isFound);
@@ -1526,6 +1542,40 @@ local function CreateUI()
 	RegButton(collapse, 44, 28);
 	RegText(collapse.label, baseFontSize);
 	frame.collapse = collapse;
+
+	-- 简洁/详细切换（收起右侧）：简洁=窗口收到最小宽、名单只留名字、人数只显示数字
+	local compactBtn = CreateStyledButton(frame, "简洁", false, 44);
+	RegButton(compactBtn, 44, 26);
+	RegText(compactBtn.label, baseFontSize);
+	frame.compactBtn = compactBtn;
+	if db.compact then
+		frame.compact = true;
+		compactBtn:SetText("详细");
+	end
+	compactBtn:SetScript("OnClick", function()
+		frame.compact = not frame.compact;
+		db.compact = frame.compact;
+		if frame.compact then
+			frame.wideW = frame:GetWidth();
+			db.ui = db.ui or {};
+			db.ui.wWide = math.floor(frame.wideW + 0.5);
+			frame:SetWidth(320); -- 最短宽度
+			compactBtn:SetText("详细");
+		else
+			frame:SetWidth(frame.wideW or (db.ui and db.ui.wWide) or 420);
+			compactBtn:SetText("简洁");
+			db.ui = db.ui or {};
+			db.ui.w = math.floor(frame:GetWidth() + 0.5);
+		end
+		if InCombatLockdown() then
+			frame.panelDirty = true; -- 战斗中不动布局，脱战后重排
+			frame.rowsDirty = true;
+		else
+			LayoutPanel();
+			TargetList_RefreshRows();
+		end
+		TargetList_ApplyCompact();
+	end);
 
 	-- 左侧菜单栏：名单 / 设置（竖排样式按钮，右缘一条细分隔线）
 	local menuBar = CreateFrame("Frame", nil, frame);
@@ -2379,6 +2429,7 @@ local function CreateUI()
 	ApplyPanelScale();
 	LayoutPanel();
 	TargetList_RefreshRows();
+	TargetList_ApplyCompact();
 	TargetList_UpdatePill();
 end
 
@@ -2458,10 +2509,12 @@ LayoutPanel = function()
 		frame.settingsPanel:SetHeight(math.floor(270 * k + 0.5)); -- 高度也随字号，标签列表/编辑器/音效行按比例排
 	end
 
-	-- 底部固定区：收起在右、人数挂在它左侧。注意底边锚点的 y 正数才是向上（窗口内），
-	-- 负数会跑到羊皮纸外面；建在别处的元素重锚前必须先清旧锚，否则成环被拒
+	-- 底部固定区：收起在右（简洁按钮在它右边）、人数挂在收起左侧。注意底边锚点的 y 正数
+	-- 才是向上（窗口内），负数会跑到羊皮纸外面；建在别处的元素重锚前必须先清旧锚，否则成环被拒
+	frame.compactBtn:ClearAllPoints();
+	frame.compactBtn:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -pad, bottomPad);
 	frame.collapse:ClearAllPoints();
-	frame.collapse:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -pad, bottomPad);
+	frame.collapse:SetPoint("RIGHT", frame.compactBtn, "LEFT", -gap, 0);
 	frame.countText:ClearAllPoints();
 	frame.countText:SetPoint("RIGHT", frame.collapse, "LEFT", -gap, 0);
 	frame.countText:SetWidth(math.floor(90 * k + 0.5));
@@ -2649,6 +2702,13 @@ function TargetList_SetRowTagNamed(name, tagName)
 	db.nameTags[name] = tagName;
 end
 
+-- 简洁模式的显隐：加当前目标在窄窗里放不下，暂隐（设置页本来就隐藏）
+function TargetList_ApplyCompact()
+	if frame and frame.addCur then
+		frame.addCur:SetShown(frame.activePage ~= "settings" and not frame.compact);
+	end
+end
+
 -- 页签切换：名单 / 设置
 function TargetList_SwitchPage()
 	if not frame or not frame.settingsPanel then return end
@@ -2656,7 +2716,7 @@ function TargetList_SwitchPage()
 	-- 名单内容控件
 	if frame.inputWrap then frame.inputWrap:SetShown(not isSettings); end
 	if frame.add then frame.add:SetShown(not isSettings); end
-	if frame.addCur then frame.addCur:SetShown(not isSettings); end
+	if frame.addCur then frame.addCur:SetShown(not isSettings and not frame.compact); end
 	if frame.tabAll then frame.tabAll:SetShown(not isSettings); end
 	if frame.tabFound then frame.tabFound:SetShown(not isSettings); end
 	if frame.scrollFrame then frame.scrollFrame:SetShown(not isSettings); end
