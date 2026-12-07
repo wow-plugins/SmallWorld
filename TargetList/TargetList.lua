@@ -994,46 +994,27 @@ function TargetList_RefreshRows()
 		-- 行点击按钮：InsecureActionButtonTemplate + type=macro（ForeverGuide "设为目标"
 		-- 同款写法，本机实测可用；SecureActionButtonTemplate 的宏派发对物理点击无效——实测）
 
-		local pick = CreateFrame("Button", nil, row);
+		-- 点击选中目标：ForeverGuide 同款（本机实测可用）——InsecureActionButtonTemplate
+		-- + /targetexact 名字宏。TargetUnit(令牌) 在这台客户端是暴雪专享调用，会弹"插件被禁用"框
+		local pick = CreateFrame("Button", nil, row, "InsecureActionButtonTemplate");
 		pick:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0);
 		pick:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -(2 * SlotWidth(rowW) + 3 * SlotGap(rowW)), 0);
-		pick:EnableMouse(true);
 		pick:RegisterForClicks("LeftButtonUp");
+		pick:SetAttribute("type", "macro");
+		pick:SetAttribute("useOnKeyDown", false);
+		-- 战斗中属性写不进去：脱战后 PLAYER_REGEN_ENABLED 会触发 rowsDirty 重建补上
+		if not InCombatLockdown() then
+			pick:SetAttribute("macrotext", "/targetexact " .. name:gsub("[\r\n]", " "));
+		end
 		pick:SetScript("OnEnter", function()
 			hl:SetAlpha(0.10);
+			GameTooltip:SetOwner(pick, "ANCHOR_RIGHT");
+			GameTooltip:SetText(InCombatLockdown() and "战斗结束后点击生效" or "点击选中该目标", 0.96, 0.80, 0.40, 1);
+			GameTooltip:Show();
 		end);
 		pick:SetScript("OnLeave", function()
 			hl:SetAlpha(0);
-		end);
-		pick:SetScript("OnClick", function()
-			-- 直接用姓名板令牌选中：不经过任何宏通道（本机宏派发对物理点击不可靠）
-			local token = nil;
-			for t, n in pairs(frame.plateNames or {}) do
-				if strupper(n) == strupper(name) then
-					token = t;
-					break;
-				end
-			end
-			if not (token and UnitExists(token)) then
-				-- 令牌表缺席/过期时现场扫一遍姓名板（只认帧上盖章的令牌，不拼序号）
-				if C_NamePlate and C_NamePlate.GetNamePlates then
-					for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
-						local t = plate.namePlateUnitToken;
-						if type(t) == "string" and t ~= "" then
-							local nm = MatchListedName(UnitName(t));
-							if nm and strupper(nm) == strupper(name) and UnitExists(t) then
-								token = t;
-								break;
-							end
-						end
-					end
-				end
-			end
-			if token and UnitExists(token) then
-				TargetUnit(token);
-				return;
-			end
-			print(("|cffffd100[江湖录]|r %s 不在附近（姓名板范围内），无法直接选中。"):format(name));
+			GameTooltip:Hide();
 		end);
 
 		-- 备注按钮：悬停提示渲染后的备注，点击打开编辑器；有备注时文字变亮
