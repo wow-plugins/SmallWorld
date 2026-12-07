@@ -33,10 +33,6 @@ local function AppTitle()
 	return T("江湖录", "Small World");
 end
 
-local function MacroBase() -- 宏名不能带空格/撇号：英文版用 SmallWorld
-	return T("江湖录", "SmallWorld");
-end
-
 local function EvalLang()
 	-- 注意：这里不能引用文件后方的 local db（声明在后会读到全局 nil），直接看存档全局
 	if SmallWorldDB and (SmallWorldDB.locale == "zh" or SmallWorldDB.locale == "en") then
@@ -519,8 +515,7 @@ end
 --      依次去点这些隐藏按钮（/click 是客户端内置的安全宏命令，被点的按钮
 --      照常执行自己的宏）——玩家点一次，全部批次按顺序跑完；
 --   3) 批数多到一条 /click 串都写不下时，往上再叠一层，做法相同。
--- 分批纯属内部细节，界面上不出现；同时把这一串 /click 存成真实宏「江湖录」，
--- 可拖到动作条，或用 /sw bind 键名 绑定快捷键。
+-- 分批纯属内部细节，界面上不出现；隐藏扫描入口（/sw bind 的按键绑定）点的也是这套按钮。
 -- /targetexact 只有成功时才会把目标切成该名字；命中提示由 PLAYER_TARGET_CHANGED 统一发。
 ------------------------------------------------------------------------
 
@@ -721,31 +716,7 @@ local function EnsureClickButton(name)
 	return btn;
 end
 
--- 自动维护真实宏：多则建、少则删
-local function RefreshUserMacros(chunks)
-	for i, body in ipairs(chunks) do
-		local mname = (i == 1) and MacroBase() or (MacroBase() .. i);
-		local idx = GetMacroIndexByName(mname);
-		if idx and idx > 0 then
-			local _, icon = GetMacroInfo(idx);
-			EditMacro(idx, mname, icon, body);
-		else
-			CreateMacro(mname, "INV_Misc_Book_09", body, nil);
-		end
-	end
-	local i = #chunks + 1;
-	while i <= 30 do
-		local mname = (i == 1) and MacroBase() or (MacroBase() .. i);
-		local idx = GetMacroIndexByName(mname);
-		if not idx or idx == 0 then
-			break;
-		end
-		DeleteMacro(idx);
-		i = i + 1;
-	end
-end
-
--- 重建扫描按钮的宏文本、隐藏的分批按钮与用户宏；战斗中改名录则推迟到脱战
+-- 重建扫描按钮的宏文本与隐藏的分批按钮；战斗中改名录则推迟到脱战
 function RefreshScanSecure()
 	if not frame or not frame.scanBtn then
 		return;
@@ -771,12 +742,11 @@ function RefreshScanSecure()
 	if frame.tabFound then
 		frame.tabFound:SetAttribute("macrotext", root and root.text or "");
 	end
-	RefreshUserMacros(root and { root.text } or {});
 end
 
 -- 兼容旧入口（按键绑定/命令）：给出指引
 function SmallWorld_Scan()
-	Msg("ffd100", "寻访请点窗口里的「在附近」页签；或 /sw bind 键名 绑定快捷键；宏也可拖到动作条。", "Click the Nearby tab to sweep; or /sw bind <key>; the macro can also be dragged to your action bar.");
+	Msg("ffd100", "寻访请点窗口里的「在附近」页签；或 /sw bind 键名 绑定快捷键。", "Click the Nearby tab to sweep; or /sw bind <key>.");
 	SmallWorld_Toggle();
 end
 
@@ -2287,7 +2257,7 @@ local function CreateUI()
 	clickHolder:SetFrameStrata("BACKGROUND");
 	frame.clickHolder = clickHolder;
 
-	-- 扫描入口（不可见）：动作条宏「江湖录」和 /sw bind 的按键绑定都要点一个具名
+	-- 扫描入口（不可见）：/sw bind 的按键绑定要点一个具名
 	-- 按钮；窗口里的寻访入口是"在附近"页签，与它走同一条宏
 	local scan = CreateFrame("Button", "SmallWorldScanButton", clickHolder, "SecureActionButtonTemplate");
 	scan:SetSize(1, 1);
@@ -2994,7 +2964,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			if C_Timer and C_Timer.NewTicker then
 				C_Timer.NewTicker(2, ReconcileNearby);
 			end
-			Msg("7fff7f", "已开启。/smallworld 或小地图按钮打开名录；宏已生成，可拖到动作条，或 /sw bind 键名 绑定快捷键。", "Small World is on. /smallworld or the minimap button opens the list; the SmallWorld macro is ready for your action bar, or /sw bind <key>.");
+			Msg("7fff7f", "已开启。/smallworld 或小地图按钮打开名录；/sw bind 键名 绑定快捷键。", "Small World is on. /smallworld or the minimap button opens the list; /sw bind <key> to bind a hotkey.");
 		else
 			Msg("ff2020", "界面初始化出错：%s", "UI init failed: %s", err);
 		end
