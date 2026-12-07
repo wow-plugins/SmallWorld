@@ -1592,6 +1592,11 @@ local function CreateUI()
 		local perPage = 10;
 		local totalPages = math.max(1, math.ceil(#all / perPage));
 		tagListPage = math.max(1, math.min(tagListPage, totalPages));
+		-- 没有上/下一页时按钮调暗（文字和底都降透明度），点了也不会翻
+		tagPrevBtn.label:SetAlpha(tagListPage > 1 and 1 or 0.35);
+		tagPrevBtn.bg:SetAlpha(tagListPage > 1 and 1 or 0.45);
+		tagNextBtn.label:SetAlpha(tagListPage < totalPages and 1 or 0.35);
+		tagNextBtn.bg:SetAlpha(tagListPage < totalPages and 1 or 0.45);
 		local k = db.fontSize / baseFontSize;
 		local pitch = math.max(math.floor(20 * k + 0.5), 20);
 		local rowH = pitch - 2;
