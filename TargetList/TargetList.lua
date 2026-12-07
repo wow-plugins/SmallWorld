@@ -1220,12 +1220,12 @@ function TargetList_OpenTagMenu(name, anchor)
 		item:SetWidth(txt:GetWidth() + 16);
 		item:EnableMouse(true);
 		item:RegisterForClicks("LeftButtonUp");
-		-- 悬停高亮：淡底提示当前指向的标签
-		local hover = Rounded(item, "BACKGROUND", BROWN, 1);
+		-- 悬停高亮：菜单底是近黑色，淡棕看不出来，用米亮色叠加才明显
+		local hover = Rounded(item, "BACKGROUND", {0.980, 0.940, 0.820}, 1);
 		hover:SetAllPoints(true);
 		hover:SetAlpha(0);
 		item:SetScript("OnEnter", function()
-			hover:SetAlpha(0.15);
+			hover:SetAlpha(0.22);
 		end);
 		item:SetScript("OnLeave", function()
 			hover:SetAlpha(0);
