@@ -333,6 +333,7 @@ local ReconcileNearby = function()
 	end
 	if removed then
 		TargetList_UpdatePill();
+		TargetList_RefreshSubTabs();
 		if frame:IsShown() and frame.filter == "found" then
 			TargetList_ApplyFilter();
 		end
@@ -570,6 +571,7 @@ local function FinishScan()
 	end
 	if #hits > 0 then
 		frame.filter = "found"; -- 有命中：切到"在附近"实时视图
+		TargetList_RefreshSubTabs(); -- 视图变了，子页签按实时集合重算
 		AlertBanner(hits[#hits]);
 		print(("|cffff2020[江湖录]|r 寻访完成，在附近 %d 人：%s"):format(#hits, table.concat(hits, "、")));
 	end
@@ -704,6 +706,7 @@ function TargetList_NoteNearby(name, token)
 	AlertBanner(name, not wasEmpty);
 	print(("|cffff2020[江湖录]|r 相逢 |cffff6060%s|r 出现在附近！"):format(name));
 	TargetList_UpdatePill();
+	TargetList_RefreshSubTabs(); -- 在附近集合变了，子页签跟着当前视图重算
 	if frame:IsShown() and frame.filter == "found" then
 		TargetList_ApplyFilter();
 	end
@@ -1098,16 +1101,28 @@ function TargetList_RefreshSubTabs()
 	end
 	local seen, order = {}, {};
 	for _, name in ipairs(db.names) do
-		local tag = db.nameTags and db.nameTags[name];
-		if tag and not seen[tag] then
-			seen[tag] = true;
-			order[#order + 1] = tag;
+		-- 按当前视图动态收集：在附近视图只统计实时集合里的人
+		if frame.filter ~= "found" or (frame.nearby and frame.nearby[strupper(name)] ~= nil) then
+			local tag = db.nameTags and db.nameTags[name];
+			if tag and not seen[tag] then
+				seen[tag] = true;
+				order[#order + 1] = tag;
+			end
 		end
+	end
+	-- 过滤中的标签在新视图没人用了：自动解除，别让名单空转
+	local filterReset = false;
+	if frame.tagFilter and not seen[frame.tagFilter] then
+		frame.tagFilter = nil;
+		filterReset = true;
 	end
 	local wasShown = frame.subTabBar:IsShown();
 	frame.subTabBar:SetShown(frame.activePage ~= "settings" and #order > 0);
 	if wasShown ~= frame.subTabBar:IsShown() and not InCombatLockdown() then
 		LayoutPanel(); -- 子页签行出现/消失，名单区要跟着挪
+	end
+	if filterReset then
+		TargetList_ApplyFilter();
 	end
 	if #order == 0 then
 		return;
@@ -1722,6 +1737,7 @@ local function CreateUI()
 	end);
 	tabFound:SetScript("PostClick", function()
 		frame.filter = "found";
+		TargetList_RefreshSubTabs(); -- 视图切到在附近，子页签按实时集合重算
 		TargetList_ApplyFilter();
 		ScheduleFinish();
 	end);
@@ -2551,6 +2567,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			end
 			if not still and frame.nearby then
 				frame.nearby[strupper(name)] = nil; -- 离开视野：静默减员
+				TargetList_RefreshSubTabs(); -- 在附近集合变了，子页签跟着当前视图重算
 			end
 			TargetList_UpdatePill();
 			if frame:IsShown() and frame.filter == "found" then
@@ -2565,6 +2582,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 				wipe(frame.plateNames);
 			end
 			TargetList_UpdatePill();
+			TargetList_RefreshSubTabs();
 			if frame:IsShown() and frame.filter == "found" then
 				TargetList_ApplyFilter();
 			end
