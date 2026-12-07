@@ -11,8 +11,59 @@
 local ADDON_NAME = "TargetList";
 local MEDIA = "Interface/AddOns/TargetList/Media/";
 
--- 给按键绑定界面用的标题（Bindings.xml 引用这个全局字符串）
+-- 给按键绑定界面用的标题（Bindings.xml 引用这个全局字符串；切语言时由 ApplyLocale 更新）
 TARGETLIST_HEADER = "江湖录";
+
+------------------------------------------------------------------------
+-- 双语文案
+-- T(中文, English)：按当前语言取词。语言来源 db.locale（设置页「语言」行可切），
+-- 没设过就跟随客户端 GetLocale()。聊天行统一走 Msg(颜色, 中文, English, 格式参数...)，
+-- 前缀是当前语言的产品名。
+------------------------------------------------------------------------
+local lang = "zh"; -- "zh" / "en"
+
+local function T(zh, en)
+	if lang == "en" then
+		return en;
+	end
+	return zh;
+end
+
+local function AppTitle()
+	return T("江湖录", "Small World");
+end
+
+local function MacroBase() -- 宏名不能带空格/撇号：英文版用 SmallWorld
+	return T("江湖录", "SmallWorld");
+end
+
+local function EvalLang()
+	-- 注意：这里不能引用文件后方的 local db（声明在后会读到全局 nil），直接看存档全局
+	if TargetListDB and (TargetListDB.locale == "zh" or TargetListDB.locale == "en") then
+		lang = TargetListDB.locale;
+	else
+		lang = ((GetLocale and GetLocale()) == "zhCN") and "zh" or "en";
+	end
+end
+
+local function Msg(color, zh, en, ...)
+	local body = T(zh, en);
+	if select("#", ...) > 0 then
+		body = body:format(...);
+	end
+	print(("|cff%s[%s]|r %s"):format(color, AppTitle(), body));
+end
+
+local function MsgDiag(zh, en, ...) -- 诊断行：灰色 [江湖录·诊断] 前缀
+	local body = T(zh, en);
+	if select("#", ...) > 0 then
+		body = body:format(...);
+	end
+	print(("|cff7f7f7f[%s]|r %s"):format(T("江湖录·诊断", "Small World diag"), body));
+end
+
+EvalLang();
+TARGETLIST_HEADER = AppTitle();
 
 -- Dialogue UI 棕色主题配色（底色采样自本地 Theme_Brown 贴图：205,165,117）
 local BROWN       = {0.190, 0.170, 0.130}; -- 主文字（DUI DarkBrown）
@@ -118,18 +169,19 @@ local function IsOnList(name)
 end
 
 -- 备注标签注册表：分组/名字/颜色都在这里，加标签或改样式只动这张表
+-- label/labelEn 双语：界面文字走 T(label, labelEn)；key 是存盘令牌，永不翻译
 local NOTE_TAGS = {
-	{ group = "时空组", items = {
-		{ key = "pos",  label = "当前位置", hex = "7fc8ff" },
-		{ key = "time", label = "时间", hex = "7fc8ff", custom = true },
+	{ group = "时空组", groupEn = "Time & Place", items = {
+		{ key = "pos",  label = "当前位置", labelEn = "Location", hex = "7fc8ff" },
+		{ key = "time", label = "时间", labelEn = "Time", hex = "7fc8ff", custom = true },
 	} },
-	{ group = "行为组", items = {
-		{ key = "bully", label = "欺负小号", hex = "ff6a6a" },
-		{ key = "sneak", label = "搞偷袭",   hex = "ffa040" },
+	{ group = "行为组", groupEn = "Deeds", items = {
+		{ key = "bully", label = "欺负小号", labelEn = "Lowbie bully", hex = "ff6a6a" },
+		{ key = "sneak", label = "搞偷袭",   labelEn = "Ganker",      hex = "ffa040" },
 	} },
 };
 
--- 插入时的快照值：位置取小地图区域名，时间取年月日时分
+-- 插入时的快照值：位置取小地图区域名，时间取年月日时分；静态标签取当前语言的标签名
 local function NoteSnapshot(item)
 	if item.key == "pos" then
 		return (GetMinimapZoneText and GetMinimapZoneText()) or "";
@@ -137,7 +189,7 @@ local function NoteSnapshot(item)
 	if item.key == "time" then
 		return (date and date("%Y-%m-%d %H:%M")) or "";
 	end
-	return item.label;
+	return T(item.label, item.labelEn);
 end
 
 -- 渲染备注原文：{标签:快照} -> 按注册表上色的文字（样式改动只动 NOTE_TAGS）
@@ -182,7 +234,7 @@ end
 local function NoteItemByLabel(label)
 	for _, g in ipairs(NOTE_TAGS) do
 		for _, it in ipairs(g.items) do
-			if it.label == label then
+			if it.label == label or it.labelEn == label then
 				return it;
 			end
 		end
@@ -199,10 +251,10 @@ local function NoteTokenToDisplay(raw)
 		if not it then
 			return "{" .. key .. ":" .. snap .. "}"; -- 未知键保留原文
 		end
-		if it.key == "pos" or it.key == "time" or snap == "" or snap == it.label then
+		if it.key == "pos" or it.key == "time" or snap == "" or snap == it.label or snap == it.labelEn then
 			return "【" .. snap .. "】";
 		end
-		return "【" .. it.label .. "：" .. snap .. "】";
+		return "【" .. T(it.label, it.labelEn) .. T("：", ": ") .. snap .. "】";
 	end));
 end
 
@@ -211,10 +263,14 @@ local function NoteDisplayToToken(disp)
 		return "";
 	end
 	return (disp:gsub("【([^】]*)】", function(content)
+		-- 中文全角冒号和英文冒号+空格都认（备注可能是在另一种语言下写的）
 		local label, snap = content:match("^(.-)：(.-)$");
+		if not label then
+			label, snap = content:match("^(.-): (.+)$");
+		end
 		local it = label and NoteItemByLabel(label);
 		if it then
-			return "{" .. it.key .. ":" .. (snap or it.label) .. "}";
+			return "{" .. it.key .. ":" .. (snap or T(it.label, it.labelEn)) .. "}";
 		end
 		if content:match("^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d$") then
 			return "{time:" .. content .. "}";
@@ -381,14 +437,14 @@ function TargetList_AddName(text)
 	local name, reason = NormName(text);
 	if not name then
 		if reason == "long" then
-			print("|cffff2020[江湖录]|r 名字过长（上限 64 字符，约 20 个汉字）。");
+			Msg("ff2020", "名字过长（上限 64 字符，约 20 个汉字）。", "Name too long (64 characters max).");
 		else
-			print("|cffffd100[江湖录]|r 请先点上方输入框输入名字，再点录入（或直接回车）。");
+			Msg("ffd100", "请先点上方输入框输入名字，再点录入（或直接回车）。", "Type a name in the box above, then click Add (or press Enter).");
 		end
 		return;
 	end
 	if IsOnList(name) then
-		print(("|cff7f7f7f[江湖录]|r %s 已在名录中。"):format(name));
+		Msg("7f7f7f", "%s 已在名录中。", "%s is already on the list.", name);
 		return;
 	end
 	db.names[#db.names + 1] = name;
@@ -422,7 +478,7 @@ function TargetList_AddName(text)
 	end
 	TargetList_RefreshRows();
 	RefreshScanSecure();
-	print(("|cff7fff7f[江湖录]|r 已录入：%s"):format(name));
+	Msg("7fff7f", "已录入：%s", "Added: %s", name);
 end
 
 function TargetList_Remove(name)
@@ -441,13 +497,13 @@ function TargetList_Remove(name)
 	end
 	TargetList_RefreshRows();
 	RefreshScanSecure();
-	print(("|cff7f7f7f[江湖录]|r 已除名：%s"):format(name));
+	Msg("7f7f7f", "已除名：%s", "Removed: %s", name);
 end
 
 function TargetList_AddCurrentTarget()
 	local name = GetTargetName();
 	if not name then
-		print("|cffff2020[江湖录]|r 没有选中目标，或目标名字不可读。");
+		Msg("ff2020", "没有选中目标，或目标名字不可读。", "No target selected, or its name is unreadable.");
 		return;
 	end
 	TargetList_AddName(name);
@@ -603,7 +659,7 @@ local function FinishScan()
 	frame.scanTimer = nil;
 	if frame.scanChunksTestMode then
 		frame.batchActive = false;
-		print("|cffffd100[江湖录]|r 测试点击已结束：角色喊出“江湖录通道测试”= /click 串接通道可用（这句就是嵌套宏的第一行）；没喊 = /click 被客户端拦截，告诉我换方案。");
+		Msg("ffd100", "测试点击已结束：角色喊出“江湖录通道测试”= /click 串接通道可用（这句就是嵌套宏的第一行）；没喊 = /click 被客户端拦截，告诉我换方案。", "Test click finished. If your character yelled the test line, /click chaining works; if not, /click is blocked on this client.");
 		return;
 	end
 	SampleHit(); -- 收尾再采一笔：目标停在谁身上，谁就算找到
@@ -619,7 +675,7 @@ local function FinishScan()
 	if #hits > 0 then
 		frame.filter = "found"; -- 有命中：切到"在附近"实时视图
 		TargetList_RefreshSubTabs(); -- 视图变了，子页签按实时集合重算
-		print(("|cffff2020[江湖录]|r 寻访完成，在附近 %d 人：%s"):format(#hits, table.concat(hits, "、")));
+		Msg("ff2020", "寻访完成，在附近 %d 人：%s", "Sweep done — %d nearby: %s", #hits, table.concat(hits, T("、", ", ")));
 	end
 	-- 0 命中不打印：胶囊计数和"在附近"列表本身就是结果
 	if frame:IsShown() then
@@ -668,7 +724,7 @@ end
 -- 自动维护真实宏：多则建、少则删
 local function RefreshUserMacros(chunks)
 	for i, body in ipairs(chunks) do
-		local mname = (i == 1) and "江湖录" or ("江湖录" .. i);
+		local mname = (i == 1) and MacroBase() or (MacroBase() .. i);
 		local idx = GetMacroIndexByName(mname);
 		if idx and idx > 0 then
 			local _, icon = GetMacroInfo(idx);
@@ -679,7 +735,7 @@ local function RefreshUserMacros(chunks)
 	end
 	local i = #chunks + 1;
 	while i <= 30 do
-		local mname = (i == 1) and "江湖录" or ("江湖录" .. i);
+		local mname = (i == 1) and MacroBase() or (MacroBase() .. i);
 		local idx = GetMacroIndexByName(mname);
 		if not idx or idx == 0 then
 			break;
@@ -720,7 +776,7 @@ end
 
 -- 兼容旧入口（按键绑定/命令）：给出指引
 function TargetList_Scan()
-	print("|cffffd100[江湖录]|r 寻访请点窗口里的「在附近」页签；或 /tlist bind 键名 绑定快捷键；宏「江湖录」也可拖到动作条。");
+	Msg("ffd100", "寻访请点窗口里的「在附近」页签；或 /tlist bind 键名 绑定快捷键；宏也可拖到动作条。", "Click the Nearby tab to sweep; or /tlist bind <key>; the macro can also be dragged to your action bar.");
 	TargetList_Toggle();
 end
 
@@ -750,7 +806,7 @@ function TargetList_NoteNearby(name, token)
 	-- 提示策略：只在 0→1 时音效+聊天行（画面由胶囊数字承担，宽横幅已移除）；之后的新面孔完全静默
 	if wasEmpty then
 		PlayAlertSound();
-		print(("|cffff2020[江湖录]|r 相逢 |cffff6060%s|r 出现在附近！"):format(name));
+		Msg("ff2020", "相逢 |cffff6060%s|r 出现在附近！", "Small world! |cffff6060%s|r just showed up!", name);
 	end
 	TargetList_UpdatePill();
 	TargetList_RefreshSubTabs(); -- 在附近集合变了，子页签跟着当前视图重算
@@ -770,7 +826,7 @@ function TargetList_UpdatePill()
 		n = n + 1;
 	end
 	frame.pillCount = n;
-	frame.pillText:SetText(("故人 %d"):format(n));
+	frame.pillText:SetText(T("故人 %d", "Faces %d"):format(n));
 	frame.pill:Show(); -- 永久可见：有人显示人数，没人显示 故人 0
 end
 
@@ -953,7 +1009,7 @@ function TargetList_RefreshRows()
 			row.tagText:SetTextColor(unpack(BROWN));
 		else
 			-- 未挂标签也露出占位：名单里的标签下拉入口要看得见
-			row.tagText:SetText("标签");
+			row.tagText:SetText(T("标签", "Tag"));
 			row.tagText:SetTextColor(unpack(BROWN_FAINT));
 		end
 		SetListFont(row.tagText);
@@ -968,7 +1024,7 @@ function TargetList_RefreshRows()
 		row.tagBtn:SetScript("OnClick", function(b, button)
 			if button == "RightButton" then
 				TargetList_SetRowTagNamed(name, nil);
-				row.tagText:SetText("标签");
+				row.tagText:SetText(T("标签", "Tag"));
 				row.tagText:SetTextColor(unpack(BROWN_FAINT));
 				TargetList_RefreshSubTabs();
 			else
@@ -997,7 +1053,7 @@ function TargetList_RefreshRows()
 		pick:SetScript("OnEnter", function()
 			hl:SetAlpha(0.10);
 			GameTooltip:SetOwner(pick, "ANCHOR_RIGHT");
-			GameTooltip:SetText(InCombatLockdown() and "战斗结束后点击生效" or "点击选中该目标", 0.96, 0.80, 0.40, 1);
+			GameTooltip:SetText(InCombatLockdown() and T("战斗结束后点击生效", "Click takes effect after combat") or T("点击选中该目标", "Click to target"), 0.96, 0.80, 0.40, 1);
 			GameTooltip:Show();
 		end);
 		pick:SetScript("OnLeave", function()
@@ -1015,7 +1071,7 @@ function TargetList_RefreshRows()
 		Rounded(noteBtn, "BACKGROUND", INPUT_TINT, 0.55):SetAllPoints(true); -- 比羊皮纸略深的底
 		local noteText = noteBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 		noteText:SetPoint("CENTER");
-		noteText:SetText("备注");
+		noteText:SetText(T("备注", "Note"));
 		noteText:SetTextColor(unpack(hasNote and BROWN or BROWN_FAINT));
 		SetListFont(noteText);
 		noteBtn:SetScript("OnEnter", function()
@@ -1023,12 +1079,11 @@ function TargetList_RefreshRows()
 			hl:SetAlpha(0.10);
 			GameTooltip:SetOwner(noteBtn, "ANCHOR_LEFT");
 			local rendered = TargetList_NoteRenderName(name);
+			GameTooltip:SetText(T("备注", "Note"), 0.96, 0.80, 0.40, 1);
 			if rendered then
-				GameTooltip:SetText("备注", 0.96, 0.80, 0.40, 1);
 				GameTooltip:AddLine(rendered, 1, 1, 1, 1);
 			else
-				GameTooltip:SetText("备注", 0.96, 0.80, 0.40, 1);
-				GameTooltip:AddLine("点击添加备注", 0.8, 0.8, 0.8, 1);
+				GameTooltip:AddLine(T("点击添加备注", "Click to add a note"), 0.8, 0.8, 0.8, 1);
 			end
 			GameTooltip:Show();
 		end);
@@ -1050,7 +1105,7 @@ function TargetList_RefreshRows()
 		local delText = del:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 		delText:SetPoint("CENTER");
 		del:SetFontString(delText);
-		delText:SetText("删除");
+		delText:SetText(T("删除", "Del"));
 		delText:SetTextColor(unpack(BROWN_FAINT));
 		SetListFont(delText);
 		del:EnableMouse(true);
@@ -1068,14 +1123,14 @@ function TargetList_RefreshRows()
 			hl:SetAlpha(0);
 			if delArmed then
 				delArmed = false;
-				delText:SetText("删除");
+				delText:SetText(T("删除", "Del"));
 				delArm:SetAlpha(0);
 			end
 		end);
 		del:SetScript("OnClick", function()
 			if not delArmed then
 				delArmed = true;
-				delText:SetText("确认");
+				delText:SetText(T("确认", "Sure?"));
 				delText:SetTextColor(1, 0.96, 0.85);
 				delArm:SetAlpha(0.9);
 				return;
@@ -1175,7 +1230,7 @@ function TargetList_RefreshSubTabs()
 		b:SetScript("OnClick", onClick);
 		x = x + b:GetWidth() + math.floor(10 * k + 0.5);
 	end
-	chip("全部", false, frame.tagFilter == nil, function()
+	chip(T("全部", "All"), false, frame.tagFilter == nil, function()
 		frame.tagFilter = nil;
 		TargetList_RefreshSubTabs();
 		TargetList_ApplyFilter();
@@ -1270,7 +1325,7 @@ function TargetList_OpenTagMenu(name, anchor)
 			tagMenuFrame:Hide();
 		end);
 	end
-	menuItem("清除标签", false, function()
+	menuItem(T("清除标签", "Clear tag"), false, function()
 		TargetList_SetRowTagNamed(name, nil);
 		TargetList_RefreshRows();
 		tagMenuFrame:Hide();
@@ -1352,7 +1407,7 @@ function TargetList_OpenSoundMenu(anchor, onPick)
 		y = y + h + 4;
 	end
 	-- 「无」固定顶部：选了它，重逢不放音效
-	addMenuItem("无", true, function()
+	addMenuItem(T("无", "None"), true, function()
 		onPick("NONE");
 		soundMenuFrame:Hide();
 	end);
@@ -1402,6 +1457,86 @@ function TargetList_OpenSoundMenu(anchor, onPick)
 	soundMenuFrame:Show();
 end
 
+-- 通用选择弹窗（设置页下拉用）：entries = { { label, value }, ... }，点条目回调 onPick(value)；
+-- 点外面/ESC 关闭。结构和音效菜单一致（近黑底 + 米亮悬停 + 文字随字号）
+local choiceMenuFrame, choiceMenuShade;
+function TargetList_OpenChoiceMenu(anchor, entries, onPick)
+	if not choiceMenuFrame then
+		choiceMenuShade = CreateFrame("Button", "TargetListChoiceMenuShade", UIParent);
+		choiceMenuShade:SetFrameStrata("TOOLTIP");
+		choiceMenuShade:SetFrameLevel(900);
+		choiceMenuShade:EnableMouse(true);
+		choiceMenuShade:RegisterForClicks("AnyDown");
+		choiceMenuShade:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0);
+		choiceMenuShade:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0, 0);
+		choiceMenuShade:SetScript("OnClick", function()
+			choiceMenuFrame:Hide();
+		end);
+		choiceMenuFrame = CreateFrame("Frame", "TargetListChoiceMenu", UIParent);
+		choiceMenuFrame:SetFrameStrata("TOOLTIP");
+		choiceMenuFrame:SetFrameLevel(910);
+		Rounded(choiceMenuFrame, "BACKGROUND", {0.060, 0.055, 0.070}, 0.92):SetAllPoints(true);
+		RoundedBorder(choiceMenuFrame, "OVERLAY", {0.850, 0.680, 0.330}, 0.90):SetAllPoints(true);
+		if UISpecialFrames then
+			UISpecialFrames[#UISpecialFrames + 1] = "TargetListChoiceMenu";
+		end
+		choiceMenuFrame:HookScript("OnHide", function()
+			choiceMenuShade:Hide();
+		end);
+	end
+	for _, o in ipairs({ choiceMenuFrame:GetChildren() }) do
+		o:Hide();
+		o:SetParent(nil);
+	end
+	local y = 8;
+	local maxW = 110;
+	local items = {};
+	local menuK = db.fontSize / baseFontSize;
+	for _, entry in ipairs(entries) do
+		local h = math.max(math.floor(22 * menuK + 0.5), db.fontSize + 10);
+		local item = CreateFrame("Button", nil, choiceMenuFrame);
+		item:SetHeight(h);
+		item:SetPoint("TOPLEFT", choiceMenuFrame, "TOPLEFT", 6, -y);
+		local txt = item:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		txt:SetPoint("LEFT", 8, 0);
+		txt:SetJustifyH("LEFT");
+		txt:SetText(entry.label);
+		txt:SetTextColor(unpack(BROWN));
+		SetListFont(txt);
+		item:SetFontString(txt);
+		item:SetWidth(txt:GetWidth() + 16);
+		items[#items + 1] = item;
+		item:EnableMouse(true);
+		item:RegisterForClicks("LeftButtonUp");
+		local hover = Rounded(item, "BACKGROUND", {0.980, 0.940, 0.820}, 1);
+		hover:SetAllPoints(true);
+		hover:SetAlpha(0);
+		item:SetScript("OnEnter", function()
+			hover:SetAlpha(0.22);
+		end);
+		item:SetScript("OnLeave", function()
+			hover:SetAlpha(0);
+		end);
+		item:SetScript("OnClick", function()
+			onPick(entry.value);
+			choiceMenuFrame:Hide();
+		end);
+		if txt:GetWidth() + 32 > maxW then
+			maxW = txt:GetWidth() + 32;
+		end
+		y = y + h + 4;
+	end
+	choiceMenuFrame:SetWidth(maxW);
+	choiceMenuFrame:SetHeight(y + 6);
+	for _, it in ipairs(items) do
+		it:SetWidth(maxW - 12);
+	end
+	choiceMenuFrame:ClearAllPoints();
+	choiceMenuFrame:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4);
+	choiceMenuShade:Show();
+	choiceMenuFrame:Show();
+end
+
 -- 按当前视图摆放名单行：全部，或只留"在附近"的人。
 -- 只动行容器（普通框架）的显示和位置，战斗中也能切换
 function TargetList_ApplyFilter()
@@ -1427,7 +1562,7 @@ function TargetList_ApplyFilter()
 	if frame.compact then
 		frame.countText:SetText(tostring(isFound and shown or #db.names)); -- 简洁模式：只显示数字
 	else
-		frame.countText:SetText(isFound and ("在附近 %d 人"):format(shown) or ("共 %d 人"):format(#db.names));
+		frame.countText:SetText(isFound and T("在附近 %d 人", "%d nearby"):format(shown) or T("共 %d 人", "%d in total"):format(#db.names));
 	end
 	frame.emptyText:SetShown(isFound and shown == 0);
 	SetButtonPrimary(frame.tabAll, not isFound);
@@ -1513,11 +1648,18 @@ local function CreateUI()
 		frame.scaledFrames[#frame.scaledFrames + 1] = { btn, baseW, baseH };
 	end
 
+	-- 静态文案登记表：切换语言时逐个重设文字（{区域, 中文, English}）
+	frame.localeTexts = {};
+	local function RegLocale(obj, zh, en)
+		obj:SetText(T(zh, en));
+		frame.localeTexts[#frame.localeTexts + 1] = { obj, zh, en };
+	end
+
 	-- 标题栏
 	local title = frame:CreateFontString(nil, "OVERLAY", "SystemFont_Large");
 	title:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -16);
 	title:SetTextColor(unpack(BROWN));
-	title:SetText("江湖录");
+	RegLocale(title, "江湖录", "Small World");
 	frame.title = title;
 	RegText(title, select(2, SystemFont_Large:GetFont()));
 
@@ -1551,23 +1693,27 @@ local function CreateUI()
 	RegText(closeText, baseFontSize);
 
 	-- 收起：窗口缩回胶囊（附近有人时小胶囊还在，点击重新展开）
-	local collapse = CreateStyledButton(frame, "收起", false, 44);
+	local collapse = CreateStyledButton(frame, T("收起", "Hide"), false, 44);
 	collapse:SetPoint("RIGHT", close, "LEFT", -4, 0);
 	collapse:SetScript("OnClick", function()
 		frame:Hide();
 	end);
+	RegLocale(collapse, "收起", "Hide");
 	RegButton(collapse, 44, 28);
 	RegText(collapse.label, baseFontSize);
 	frame.collapse = collapse;
 
 	-- 简洁/详细切换（收起右侧）：简洁=窗口收到最小宽、名单只留名字、人数只显示数字
-	local compactBtn = CreateStyledButton(frame, "简洁", false, 44);
+	local compactBtn = CreateStyledButton(frame, T("简洁", "Mini"), false, 44);
 	RegButton(compactBtn, 44, 26);
 	RegText(compactBtn.label, baseFontSize);
 	frame.compactBtn = compactBtn;
+	local function CompactLabel()
+		return frame.compact and T("详细", "Full") or T("简洁", "Mini");
+	end
 	if db.compact then
 		frame.compact = true;
-		compactBtn:SetText("详细");
+		compactBtn:SetText(CompactLabel());
 	end
 	compactBtn:SetScript("OnClick", function()
 		frame.compact = not frame.compact;
@@ -1577,10 +1723,10 @@ local function CreateUI()
 			db.ui = db.ui or {};
 			db.ui.wWide = math.floor(frame.wideW + 0.5);
 			frame:SetWidth(320); -- 最短宽度
-			compactBtn:SetText("详细");
+			compactBtn:SetText(CompactLabel());
 		else
 			frame:SetWidth(frame.wideW or (db.ui and db.ui.wWide) or 420);
-			compactBtn:SetText("简洁");
+			compactBtn:SetText(CompactLabel());
 			db.ui = db.ui or {};
 			db.ui.w = math.floor(frame:GetWidth() + 0.5);
 		end
@@ -1603,7 +1749,7 @@ local function CreateUI()
 	menuSep:SetWidth(1);
 	menuSep:SetPoint("TOPRIGHT", menuBar, "TOPRIGHT", -1, 0);
 	menuSep:SetPoint("BOTTOMRIGHT", menuBar, "BOTTOMRIGHT", -1, 0);
-	local btnList = CreateStyledButton(menuBar, "名单", true, 46, nil, 34);
+	local btnList = CreateStyledButton(menuBar, T("名单", "List"), true, 46, nil, 34);
 	btnList:SetPoint("TOPLEFT", menuBar, "TOPLEFT", 5, 12);
 	btnList:SetScript("OnClick", function()
 		frame.activePage = "list";
@@ -1611,7 +1757,7 @@ local function CreateUI()
 	end);
 	frame.btnList = btnList;
 	frame.btnListText = btnList.label;
-	local btnSettings = CreateStyledButton(menuBar, "设置", false, 46, nil, 34);
+	local btnSettings = CreateStyledButton(menuBar, T("设置", "Options"), false, 46, nil, 34);
 	btnSettings:SetPoint("TOPLEFT", btnList, "BOTTOMLEFT", 0, 12);
 	btnSettings:SetScript("OnClick", function()
 		frame.activePage = "settings";
@@ -1623,12 +1769,14 @@ local function CreateUI()
 	RegText(btnList.label, baseFontSize);
 	RegButton(btnSettings, 46, 34);
 	RegText(btnSettings.label, baseFontSize);
+	RegLocale(btnList, "名单", "List");
+	RegLocale(btnSettings, "设置", "Options");
 	frame.menuBar = menuBar;
 	frame.activePage = "list";
 
-	-- 设置面板：字号区 + 标签管理区（中间分隔线，互斥显示于名单内容）
+	-- 设置面板：字号区 + 标签管理区 + 音效/语言行（中间分隔线，互斥显示于名单内容）
 	local settingsPanel = CreateFrame("Frame", nil, frame);
-	settingsPanel:SetSize(frame:GetWidth() - 52, 270);
+	settingsPanel:SetSize(frame:GetWidth() - 52, 300);
 	settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", 52, -56);
 	settingsPanel:Hide(); -- 首次加载只显示名单；点左侧「设置」才出现（否则两页内容叠在一起）
 	frame.settingsPanel = settingsPanel;
@@ -1638,7 +1786,7 @@ local function CreateUI()
 	settingsFontLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -14);
 	RegText(settingsFontLabel, baseFontSize); -- 设置页文字也吃字号设置
 	settingsFontLabel:SetTextColor(unpack(BROWN_DIM));
-	settingsFontLabel:SetText("缩放");
+	RegLocale(settingsFontLabel, "缩放", "Scale");
 	local settingsMinus = CreateStyledButton(settingsPanel, "-", false, 26);
 	settingsMinus:SetPoint("LEFT", settingsFontLabel, "RIGHT", 8, 0);
 	settingsMinus:SetScript("OnClick", function()
@@ -1668,7 +1816,7 @@ local function CreateUI()
 	local tagMgrLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 	tagMgrLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -62);
 	tagMgrLabel:SetTextColor(unpack(BROWN_DIM));
-	tagMgrLabel:SetText("标签管理（点标签编辑，或新建）");
+	RegLocale(tagMgrLabel, "标签管理（点标签编辑，或新建）", "Tags (click to edit, or add new)");
 	RegText(tagMgrLabel, baseFontSize);
 	-- 标签列表：分页容器（每页 10 条、一行两列），不用滚动
 	local tagListChild = CreateFrame("Frame", nil, settingsPanel);
@@ -1723,16 +1871,16 @@ local function CreateUI()
 	tagEditInput:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
 	RegText(tagEditInput, baseFontSize);
 	frame.tagEditInput = tagEditInput;
-	local tagSaveBtn = CreateStyledButton(settingsPanel, "保存", false, 44, nil, 22);
+	local tagSaveBtn = CreateStyledButton(settingsPanel, T("保存", "Save"), false, 44, nil, 22);
 	tagSaveBtn:SetPoint("LEFT", tagEditInput, "RIGHT", 6, 0);
 	-- 翻页：上一页 / 页码 / 下一页，放在保存右侧
-	local tagPrevBtn = CreateStyledButton(settingsPanel, "上一页", false, 46, nil, 22);
+	local tagPrevBtn = CreateStyledButton(settingsPanel, T("上一页", "Prev"), false, 46, nil, 22);
 	tagPrevBtn:SetPoint("LEFT", tagSaveBtn, "RIGHT", 6, 0);
 	local tagPageText = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 	tagPageText:SetPoint("LEFT", tagPrevBtn, "RIGHT", 4, 0);
 	tagPageText:SetTextColor(unpack(BROWN));
 	RegText(tagPageText, baseFontSize);
-	local tagNextBtn = CreateStyledButton(settingsPanel, "下一页", false, 46, nil, 22);
+	local tagNextBtn = CreateStyledButton(settingsPanel, T("下一页", "Next"), false, 46, nil, 22);
 	tagNextBtn:SetPoint("LEFT", tagPageText, "RIGHT", 4, 0);
 	RegButton(tagSaveBtn, 44, 22);
 	RegText(tagSaveBtn.label, baseFontSize);
@@ -1740,6 +1888,9 @@ local function CreateUI()
 	RegText(tagPrevBtn.label, baseFontSize);
 	RegButton(tagNextBtn, 46, 22);
 	RegText(tagNextBtn.label, baseFontSize);
+	RegLocale(tagSaveBtn, "保存", "Save");
+	RegLocale(tagPrevBtn, "上一页", "Prev");
+	RegLocale(tagNextBtn, "下一页", "Next");
 	frame.tagPrevBtn = tagPrevBtn;
 	frame.tagNextBtn = tagNextBtn;
 	frame.tagPageText = tagPageText;
@@ -1760,15 +1911,16 @@ local function CreateUI()
 	local soundLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 	soundLabel:SetPoint("LEFT", soundRow, "LEFT", 0, 0);
 	soundLabel:SetTextColor(unpack(BROWN_DIM));
-	soundLabel:SetText("重逢音效");
+	RegLocale(soundLabel, "重逢音效", "Reunion sound");
 	RegText(soundLabel, baseFontSize);
 	-- 试听贴行右缘、选择器吃掉中间全部剩余宽度：长名字（如 ALARM_CLOCK_WARNING）不外溢
-	local soundAudBtn = CreateStyledButton(settingsPanel, "试听", false, 44, nil, 22);
+	local soundAudBtn = CreateStyledButton(settingsPanel, T("试听", "Play"), false, 44, nil, 22);
 	soundAudBtn:SetPoint("RIGHT", soundRow, "RIGHT", 0, 0);
 	soundAudBtn:SetPoint("TOP", soundRow, "TOP", 0, 0);
 	soundAudBtn:SetPoint("BOTTOM", soundRow, "BOTTOM", 0, 0);
 	RegText(soundAudBtn.label, baseFontSize);
-	local soundSelBtn = CreateStyledButton(settingsPanel, db.soundKey == "NONE" and "无" or (db.soundKey or "RAID_WARNING"), false, 150, nil, 22);
+	RegLocale(soundAudBtn, "试听", "Play");
+	local soundSelBtn = CreateStyledButton(settingsPanel, db.soundKey == "NONE" and T("无", "None") or (db.soundKey or "RAID_WARNING"), false, 150, nil, 22);
 	soundSelBtn:SetPoint("LEFT", soundLabel, "RIGHT", 8, 0);
 	soundSelBtn:SetPoint("RIGHT", soundAudBtn, "LEFT", -8, 0);
 	soundSelBtn:SetPoint("TOP", soundRow, "TOP", 0, 0);
@@ -1777,13 +1929,64 @@ local function CreateUI()
 	soundSelBtn:SetScript("OnClick", function()
 		TargetList_OpenSoundMenu(soundSelBtn, function(key)
 			db.soundKey = key;
-			soundSelBtn:SetText(key == "NONE" and "无" or key);
+			soundSelBtn:SetText(key == "NONE" and T("无", "None") or key);
 		end);
 	end);
 	soundAudBtn:SetScript("OnClick", PlayAlertSound);
 	frame.soundSelBtn = soundSelBtn;
 	frame.tagSaveBtn = tagSaveBtn;
 	frame.tagNewBtn = tagNewBtn;
+
+	-- 语言行：跟音效行同构（文字在左，选择器吃剩余宽度），中文 / English / 跟随客户端
+	local langSep = settingsPanel:CreateTexture(nil, "OVERLAY");
+	langSep:SetColorTexture(LIGHTBROWN[1], LIGHTBROWN[2], LIGHTBROWN[3], 0.45);
+	langSep:SetHeight(1);
+	langSep:SetPoint("TOPLEFT", soundRow, "BOTTOMLEFT", 0, -6);
+	langSep:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
+	local langRow = CreateFrame("Frame", nil, settingsPanel);
+	langRow:SetPoint("TOPLEFT", soundRow, "BOTTOMLEFT", 0, -14);
+	langRow:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
+	langRow:SetHeight(24);
+	RegButton(langRow, 1, 24); -- 高度随字号（宽度被 RIGHT 锚点接管）
+	local langLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	langLabel:SetPoint("LEFT", langRow, "LEFT", 0, 0);
+	langLabel:SetTextColor(unpack(BROWN_DIM));
+	RegLocale(langLabel, "语言", "Language");
+	RegText(langLabel, baseFontSize);
+	local langSelBtn = CreateStyledButton(settingsPanel, "", false, 120, nil, 22);
+	langSelBtn:SetPoint("LEFT", langLabel, "RIGHT", 8, 0);
+	langSelBtn:SetPoint("RIGHT", langRow, "RIGHT", 0, 0);
+	langSelBtn:SetPoint("TOP", langRow, "TOP", 0, 0);
+	langSelBtn:SetPoint("BOTTOM", langRow, "BOTTOM", 0, 0);
+	RegText(langSelBtn.label, baseFontSize);
+	local function LangModeLabel(mode)
+		if mode == "zh" then
+			return "中文";
+		elseif mode == "en" then
+			return "English";
+		end
+		return T("跟随客户端", "Follow client");
+	end
+	local function CurrentLangMode()
+		return (db.locale == "zh" or db.locale == "en") and db.locale or nil;
+	end
+	langSelBtn:SetText(LangModeLabel(CurrentLangMode()));
+	langSelBtn:SetScript("OnClick", function()
+		TargetList_OpenChoiceMenu(langSelBtn, {
+			{ label = T("跟随客户端", "Follow client"), value = "auto" },
+			{ label = "中文", value = "zh" },
+			{ label = "English", value = "en" },
+		}, function(value)
+			if value == "auto" then
+				db.locale = nil; -- 不能写 (value=="auto") and nil or value——恒不等于 nil
+			else
+				db.locale = value;
+			end
+			langSelBtn:SetText(LangModeLabel(CurrentLangMode()));
+			frame.ApplyLocale();
+		end);
+	end);
+	frame.langSelBtn = langSelBtn;
 
 	-- 列表行：点行选中进编辑器；删除两段确认（同名单：删除 → 确认红，鼠标移开复原）
 	local selectedTag; -- 正在编辑的标签名（nil = 新建）
@@ -1860,7 +2063,7 @@ local function CreateUI()
 			delBtn:RegisterForClicks("LeftButtonUp");
 			local delText = delBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 			delText:SetPoint("CENTER");
-			delText:SetText("删除");
+			delText:SetText(T("删除", "Del"));
 			delText:SetTextColor(unpack(BROWN_FAINT));
 			SetListFont(delText);
 			delBtn:SetFontString(delText);
@@ -1875,14 +2078,14 @@ local function CreateUI()
 				delText:SetTextColor(unpack(BROWN_FAINT));
 				if delArmed then
 					delArmed = false;
-					delBtn:SetText("删除");
+					delBtn:SetText(T("删除", "Del"));
 					delArm:SetAlpha(0);
 				end
 			end);
 			delBtn:SetScript("OnClick", function()
 				if not delArmed then
 					delArmed = true;
-					delBtn:SetText("确认");
+					delBtn:SetText(T("确认", "Sure?"));
 					delArm:SetAlpha(0.9);
 					return;
 				end
@@ -1908,14 +2111,14 @@ local function CreateUI()
 	tagSaveBtn:SetScript("OnClick", function()
 		local newName = tagEditInput:GetText();
 		if not newName or newName == "" then
-			print("|cffffd100[江湖录]|r 请先输入标签名。");
+			Msg("ffd100", "请先输入标签名。", "Type a tag name first.");
 			return;
 		end
 		if selectedTag then
 			TargetList_UpdateCustomTag(selectedTag, newName, tagColor);
 		else
 			if not TargetList_AddCustomTag(newName, tagColor) then
-				print("|cffffd100[江湖录]|r 已有同名标签。");
+				Msg("ffd100", "已有同名标签。", "That tag name already exists.");
 				return;
 			end
 			tagListPage = math.max(1, math.ceil(#(db.customTags or {}) / 10)); -- 新标签排在末尾，翻到它那页
@@ -1957,7 +2160,7 @@ local function CreateUI()
 	local placeholder = inputWrap:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 	placeholder:SetPoint("LEFT", inputWrap, "LEFT", 8, 0);
 	placeholder:SetTextColor(unpack(BROWN_FAINT));
-	placeholder:SetText("输入名字，回车录入");
+	RegLocale(placeholder, "输入名字，回车录入", "Type a name, press Enter");
 	RegText(placeholder, baseFontSize);
 
 	local input = CreateFrame("EditBox", nil, inputWrap);
@@ -1996,7 +2199,7 @@ local function CreateUI()
 		self:ClearFocus();
 	end);
 
-	local add = CreateStyledButton(frame, "录入", false, 60);
+	local add = CreateStyledButton(frame, T("录入", "Add"), false, 60);
 	add:SetPoint("LEFT", inputWrap, "RIGHT", 8, 0);
 	add:SetScript("OnClick", function()
 		TargetList_AddName(input:GetText());
@@ -2004,10 +2207,11 @@ local function CreateUI()
 	end);
 	RegButton(add, 60, 26);
 	RegText(add.label, baseFontSize);
+	RegLocale(add, "录入", "Add");
 	frame.add = add;
 
 	-- 加当前目标
-	local addCur = CreateStyledButton(frame, "加当前目标", false, 120);
+	local addCur = CreateStyledButton(frame, T("加当前目标", "Add target"), false, 120);
 	addCur:SetScript("OnClick", function()
 		TargetList_AddCurrentTarget();
 	end);
@@ -2016,11 +2220,12 @@ local function CreateUI()
 
 	RegButton(addCur, 120, 26);
 	RegText(addCur.label, baseFontSize);
+	RegLocale(addCur, "加当前目标", "Add target");
 	frame.addCur = addCur;
 
 	-- 视图页签：常显。"在附近"是安全按钮——点它 = 完整寻访一次（收尾统一由 FinishScan 切视图）；
 	-- "全部"只是普通的显示切换
-	local tabFound = CreateStyledButton(frame, "在附近", false, 76, "TargetListFoundTab");
+	local tabFound = CreateStyledButton(frame, T("在附近", "Nearby"), false, 76, "TargetListFoundTab");
 	tabFound:SetAttribute("type", "macro");
 	tabFound:SetAttribute("macrotext", "");
 	tabFound:RegisterForClicks("AnyUp");
@@ -2033,7 +2238,7 @@ local function CreateUI()
 		TargetList_ApplyFilter();
 		ScheduleFinish();
 	end);
-	local tabAll = CreateStyledButton(frame, "全部", true, 56);
+	local tabAll = CreateStyledButton(frame, T("全部", "All"), true, 56);
 	tabAll:SetScript("OnClick", function()
 		frame.filter = "all";
 		frame.tagFilter = nil; -- 切"全部"时同时重置标签过滤
@@ -2046,6 +2251,8 @@ local function CreateUI()
 	RegText(tabFound.label, baseFontSize);
 	RegButton(tabAll, 56, 26);
 	RegText(tabAll.label, baseFontSize);
+	RegLocale(tabFound, "在附近", "Nearby");
+	RegLocale(tabAll, "全部", "All");
 
 	-- 标签过滤子页签行：动态生成（有标签才显示），行内点击过滤名单
 	local subTabBar = CreateFrame("Frame", nil, frame);
@@ -2068,7 +2275,7 @@ local function CreateUI()
 	emptyText:SetPoint("TOPLEFT", child, "TOPLEFT", 8, -6);
 	emptyText:SetJustifyH("LEFT");
 	emptyText:SetTextColor(unpack(BROWN_FAINT));
-	emptyText:SetText("附近没有名录中的人。");
+	RegLocale(emptyText, "附近没有名录中的人。", "No one on the list is nearby.");
 	SetListFont(emptyText);
 	emptyText:Hide();
 	frame.emptyText = emptyText;
@@ -2159,7 +2366,8 @@ local function CreateUI()
 		local head = editor:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 		head:SetPoint("TOPLEFT", editor, "TOPLEFT", px, py);
 		head:SetTextColor(unpack(BROWN_DIM));
-		head:SetText(g.group);
+		head:SetText(T(g.group, g.groupEn));
+		frame.localeTexts[#frame.localeTexts + 1] = { head, g.group, g.groupEn };
 		py = py - 26;
 		for _, it in ipairs(g.items) do
 			local tb = CreateFrame("Button", nil, editor);
@@ -2178,7 +2386,8 @@ local function CreateUI()
 			dot:SetColorTexture(dotRGB[1], dotRGB[2], dotRGB[3], 1);
 			local tbText = tb:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 			tbText:SetPoint("LEFT", dot, "RIGHT", 6, 0);
-			tbText:SetText(it.label);
+			tbText:SetText(T(it.label, it.labelEn));
+			frame.localeTexts[#frame.localeTexts + 1] = { tbText, it.label, it.labelEn };
 			tbText:SetTextColor(1, 0.96, 0.85);
 			tb:SetScript("OnClick", function()
 				if it.custom then
@@ -2187,10 +2396,10 @@ local function CreateUI()
 				end
 				local snap = NoteSnapshot(it);
 				local piece;
-				if it.key == "pos" or it.key == "time" or snap == it.label or snap == "" then
+				if it.key == "pos" or it.key == "time" or snap == it.label or snap == it.labelEn or snap == "" then
 					piece = "【" .. snap .. "】";
 				else
-					piece = "【" .. it.label .. "：" .. snap .. "】";
+					piece = "【" .. T(it.label, it.labelEn) .. T("：", ": ") .. snap .. "】";
 				end
 				local text = edit:GetText() or "";
 				local b = edit:GetCursorPosition() or 0;
@@ -2228,11 +2437,12 @@ local function CreateUI()
 	tp:Hide();
 	frame.timePopover = tp;
 
-	local function TimeField(label, x, y, w)
+	local function TimeField(label, en, x, y, w)
 		local cap = tp:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 		cap:SetPoint("TOPLEFT", tp, "TOPLEFT", x, y);
 		cap:SetTextColor(unpack(BROWN_FAINT));
-		cap:SetText(label);
+		cap:SetText(T(label, en));
+		frame.localeTexts[#frame.localeTexts + 1] = { cap, label, en };
 		local box = CreateFrame("EditBox", nil, tp);
 		box:SetSize(w, 18);
 		box:SetPoint("TOPLEFT", tp, "TOPLEFT", x + 26, y - 2);
@@ -2244,11 +2454,11 @@ local function CreateUI()
 		end);
 		return box;
 	end
-	tp.year = TimeField("年", 10, -10, 44);
-	tp.month = TimeField("月", 104, -10, 30);
-	tp.day = TimeField("日", 160, -10, 30);
-	tp.hour = TimeField("时", 10, -44, 30);
-	tp.min = TimeField("分", 104, -44, 30);
+	tp.year = TimeField("年", "Y", 10, -10, 44);
+	tp.month = TimeField("月", "M", 104, -10, 30);
+	tp.day = TimeField("日", "D", 160, -10, 30);
+	tp.hour = TimeField("时", "H", 10, -44, 30);
+	tp.min = TimeField("分", "M", 104, -44, 30);
 
 	local tpInsert = CreateFrame("Button", nil, tp);
 	tpInsert:SetSize(64, 22);
@@ -2256,7 +2466,7 @@ local function CreateUI()
 	Rounded(tpInsert, "BACKGROUND", BRICK, 0.90):SetAllPoints(true);
 	local tpInsertText = tpInsert:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 	tpInsertText:SetPoint("CENTER");
-	tpInsertText:SetText("插入");
+	RegLocale(tpInsertText, "插入", "Insert");
 	frame.timeInsertBtn = tpInsert;
 	frame.timeY = tp.year;
 	frame.timeM = tp.month;
@@ -2300,13 +2510,13 @@ local function CreateUI()
 	Rounded(tpCancel, "BACKGROUND", {0.300, 0.230, 0.150}, 0.90):SetAllPoints(true);
 	local tpCancelText = tpCancel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 	tpCancelText:SetPoint("CENTER");
-	tpCancelText:SetText("取消");
+	RegLocale(tpCancelText, "取消", "Cancel");
 	tpCancel:SetScript("OnClick", function()
 		tp:Hide();
 	end);
 
 	-- 底部：保存 / 取消
-	local editorSave = CreateStyledButton(editor, "保存", true, 84);
+	local editorSave = CreateStyledButton(editor, T("保存", "Save"), true, 84);
 	editorSave:SetPoint("BOTTOMRIGHT", editor, "BOTTOMRIGHT", -16, 14);
 	editorSave:SetScript("OnClick", function()
 		local t = strtrim(NoteDisplayToToken(frame.editorEdit:GetText() or ""));
@@ -2318,11 +2528,13 @@ local function CreateUI()
 		editor:Hide();
 		TargetList_RefreshRows();
 	end);
-	local editorCancel = CreateStyledButton(editor, "取消", false, 84);
+	local editorCancel = CreateStyledButton(editor, T("取消", "Cancel"), false, 84);
 	editorCancel:SetPoint("RIGHT", editorSave, "LEFT", -8, 0);
 	editorCancel:SetScript("OnClick", function()
 		editor:Hide();
 	end);
+	RegLocale(editorSave, "保存", "Save");
+	RegLocale(editorCancel, "取消", "Cancel");
 	frame.editorSave = editorSave;
 	frame.editorCancel = editorCancel;
 
@@ -2388,7 +2600,7 @@ local function CreateUI()
 	pillBorder:SetAllPoints(true);
 	local pillText = pill:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 	pillText:SetPoint("CENTER");
-	pillText:SetText("故人 0");
+	pillText:SetText(T("故人 0", "Faces 0"));
 	frame.pill = pill;
 	frame.pillText = pillText;
 	frame.plateNames = {};
@@ -2399,6 +2611,24 @@ local function CreateUI()
 	TargetList_RefreshRows();
 	TargetList_ApplyCompact();
 	TargetList_UpdatePill();
+
+	-- 切语言（设置页「语言」行触发）：按 db.locale 重定语言，重设全部登记文案，
+	-- 再让行/计数/胶囊这些动态文字按新语言重建。安全：都不碰保护属性
+	frame.ApplyLocale = function()
+		EvalLang();
+		TARGETLIST_HEADER = AppTitle();
+		for _, item in ipairs(frame.localeTexts) do
+			item[1]:SetText(T(item[2], item[3]));
+		end
+		frame.compactBtn:SetText(CompactLabel());
+		frame.soundSelBtn:SetText(db.soundKey == "NONE" and T("无", "None") or (db.soundKey or "RAID_WARNING"));
+		if frame.editorName and frame.editor:IsShown() then
+			frame.editorTitle:SetText(T("备注：%s", "Note: %s"):format(frame.editorName));
+		end
+		langSelBtn:SetText(LangModeLabel(CurrentLangMode()));
+		TargetList_RefreshRows(); -- 行占位（标签/备注/删除）按新语言重建，连带子页签与计数
+		TargetList_UpdatePill();
+	end
 end
 
 -- 整页布局：纵向从上到下 = 标题区 / 输入行（输入框+录入+加当前目标） / 页签行 /
@@ -2474,7 +2704,7 @@ LayoutPanel = function()
 		frame.settingsPanel:ClearAllPoints();
 		frame.settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -(topH + gap));
 		frame.settingsPanel:SetWidth(math.max(w - contentX - pad, 100));
-		frame.settingsPanel:SetHeight(math.floor(270 * k + 0.5)); -- 高度也随字号，标签列表/编辑器/音效行按比例排
+		frame.settingsPanel:SetHeight(math.floor(300 * k + 0.5)); -- 高度也随字号，标签列表/编辑器/音效/语言行按比例排
 	end
 
 	-- 底部固定区：收起在右（简洁按钮在它右边）、人数挂在收起左侧。注意底边锚点的 y 正数
@@ -2532,7 +2762,10 @@ local function CreateMinimapButton()
 	local glyph = btn:CreateFontString(nil, "OVERLAY", "SystemFont_Large");
 	glyph:SetPoint("CENTER", btn, "CENTER", 0, -1);
 	glyph:SetTextColor(BROWN[1], BROWN[2], BROWN[3]);
-	glyph:SetText("录");
+	glyph:SetText(T("录", "S"));
+	if frame.localeTexts then
+		frame.localeTexts[#frame.localeTexts + 1] = { glyph, "录", "S" }; -- 小地图按钮建在 CreateUI 之后，直接补登记
+	end
 
 	local dragged = false;
 	btn:RegisterForDrag("LeftButton");
@@ -2560,9 +2793,9 @@ local function CreateMinimapButton()
 	end);
 	btn:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT");
-		GameTooltip:SetText("江湖录");
-		GameTooltip:AddLine("左键：打开 / 关闭名录");
-		GameTooltip:AddLine("拖动：绕小地图移动");
+		GameTooltip:SetText(AppTitle());
+		GameTooltip:AddLine(T("左键：打开 / 关闭名录", "Left-click: open or close"));
+		GameTooltip:AddLine(T("拖动：绕小地图移动", "Drag: move around the minimap"));
 		GameTooltip:Show();
 	end);
 	btn:SetScript("OnLeave", function()
@@ -2709,7 +2942,7 @@ function TargetList_OpenNoteEditor(name)
 		return;
 	end
 	frame.editorName = name;
-	frame.editorTitle:SetText(("备注：%s"):format(name));
+	frame.editorTitle:SetText(T("备注：%s", "Note: %s"):format(name));
 	frame.editorEdit:SetText(NoteTokenToDisplay(db.notes and db.notes[name] or ""));
 	frame.editor:Show();
 	frame.editorEdit:SetFocus();
@@ -2741,12 +2974,12 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 		-- 认人靠姓名板：友方姓名板客户端默认关闭，打开它（关掉就找不到附近的人）
 		if GetCVar and SetCVar and tonumber(GetCVar("nameplateShowFriends") or "0") ~= 1 then
 			SetCVar("nameplateShowFriends", "1");
-			print("|cff7f7f7f[江湖录]|r 已开启友方姓名板——认人靠它；关掉后“在附近”会失效。");
+			Msg("7f7f7f", "已开启友方姓名板——认人靠它；关掉后“在附近”会失效。", "Friendly nameplates enabled — spotting relies on them; Nearby breaks if you turn them off.");
 		end
 
 		-- 初始化出错时把错误直接打到聊天栏，方便定位（不吞错误）
 		local ok, err = xpcall(CreateUI, function(e)
-			return tostring(e) .. "  位置：" .. debugstack(2, 1, 0);
+			return tostring(e) .. "  " .. T("位置：", "at: ") .. debugstack(2, 1, 0);
 		end);
 		if ok then
 			CreateMinimapButton();
@@ -2755,9 +2988,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			if C_Timer and C_Timer.NewTicker then
 				C_Timer.NewTicker(2, ReconcileNearby);
 			end
-			print("|cff7fff7f[江湖录]|r 已开启。/tlist 或小地图按钮打开名录；宏「江湖录」已生成，可拖到动作条，或 /tlist bind 键名 绑定快捷键。");
+			Msg("7fff7f", "已开启。/tlist 或小地图按钮打开名录；宏已生成，可拖到动作条，或 /tlist bind 键名 绑定快捷键。", "Small World is on. /tlist or the minimap button opens the list; the SmallWorld macro is ready for your action bar, or /tlist bind <key>.");
 		else
-			print("|cffff2020[江湖录]|r 界面初始化出错：" .. err);
+			Msg("ff2020", "界面初始化出错：%s", "UI init failed: %s", err);
 		end
 	elseif event == "NAME_PLATE_UNIT_ADDED" then
 		-- 进入：查名单 → 记"令牌 -> 名字"映射 → 进"在附近"
@@ -2768,12 +3001,12 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 				local sv = "?";
 				if issecretvalue then
 					local ok, r = pcall(issecretvalue, first);
-					sv = ok and tostring(r) or ("调用出错：" .. tostring(r));
+					sv = ok and tostring(r) or (T("调用出错：", "error: ") .. tostring(r));
 				else
-					sv = "客户端没有 issecretvalue 这个接口";
+					sv = T("客户端没有 issecretvalue 这个接口", "issecretvalue missing on this client");
 				end
-				print(("|cff7f7f7f[江湖录·诊断]|r 姓名板 %s 出现：名字=%s/%s 秘密值=%s 匹配=%s"):format(
-					tostring(arg1), tostring(first), tostring(second), sv, tostring(name)));
+				MsgDiag("姓名板 %s 出现：名字=%s/%s 秘密值=%s 匹配=%s", "Plate %s shown: name=%s/%s secret=%s match=%s",
+					tostring(arg1), tostring(first), tostring(second), sv, tostring(name));
 			end
 			-- 名字可读（非秘密值）就记入令牌表：在名单里记匹配名，不在的记全名。
 			-- 所有姓名板单位都记——录入补扫靠这张表核对"谁此刻在场"
@@ -2798,12 +3031,12 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 				local sv = "?";
 				if issecretvalue then
 					local ok, r = pcall(issecretvalue, first);
-					sv = ok and tostring(r) or ("调用出错：" .. tostring(r));
+					sv = ok and tostring(r) or (T("调用出错：", "error: ") .. tostring(r));
 				else
-					sv = "客户端没有 issecretvalue 这个接口";
+					sv = T("客户端没有 issecretvalue 这个接口", "issecretvalue missing on this client");
 				end
-				print(("|cff7f7f7f[江湖录·诊断]|r 悬停：名字=%s/%s 秘密值=%s 匹配=%s"):format(
-					tostring(first), tostring(second), sv, tostring(name)));
+				MsgDiag("悬停：名字=%s/%s 秘密值=%s 匹配=%s", "Hover: name=%s/%s secret=%s match=%s",
+					tostring(first), tostring(second), sv, tostring(name));
 			end
 		end
 	elseif event == "NAME_PLATE_UNIT_REMOVED" then
@@ -2877,35 +3110,35 @@ SlashCmdList["TARGETLIST"] = function(msg)
 		TargetList_Scan();
 	elseif cmd == "debug" then
 		if GetScreenWidth then
-			print(("|cffffd100[江湖录]|r 屏幕=%dx%d 窗口宽度上限=%d（80%%）"):format(GetScreenWidth(), GetScreenHeight and GetScreenHeight() or 0, frame and frame.maxWindowWidth or 0));
+			Msg("ffd100", "屏幕=%dx%d 窗口宽度上限=%d（80%%）", "Screen=%dx%d, max window width=%d (80%%)", GetScreenWidth(), GetScreenHeight and GetScreenHeight() or 0, frame and frame.maxWindowWidth or 0);
 		end
-		print(("|cffffd100[江湖录]|r issecretvalue 接口：%s；本轮因秘密值跳过的匹配 %d 次"):format(
-			issecretvalue and "存在" or "不存在", db and db.secretSkips or 0));
-		print(("|cffffd100[江湖录]|r 友方姓名板开关 nameplateShowFriends=%s（应为 1，不是 1 则友方 NPC 没有姓名板）"):format(
-			tostring(GetCVar and GetCVar("nameplateShowFriends"))));
+		Msg("ffd100", "issecretvalue 接口：%s；本轮因秘密值跳过的匹配 %d 次", "issecretvalue: %s; matches skipped for secret values: %d",
+			issecretvalue and T("存在", "exists") or T("不存在", "missing"), db and db.secretSkips or 0);
+		Msg("ffd100", "友方姓名板开关 nameplateShowFriends=%s（应为 1，不是 1 则友方 NPC 没有姓名板）", "nameplateShowFriends=%s (should be 1; friendly NPCs get no plates otherwise)",
+			tostring(GetCVar and GetCVar("nameplateShowFriends")));
 		for _, cv in ipairs({ "nameplateMaxRange", "nameplateMaxDistance", "nameplateRange", "nameplateOtherTopInset" }) do
 			local ok, v = pcall(GetCVar, cv);
-			print(("|cffffd100[江湖录]|r cvar %s = %s"):format(cv, ok and tostring(v) or "不存在"));
+			Msg("ffd100", "cvar %s = %s", "cvar %s = %s", cv, ok and tostring(v) or T("不存在", "missing"));
 		end
 		frame.debugUntil = (GetTime and GetTime() or 0) + 60; -- 接下来 60 秒，姓名板出现/悬停时打印诊断行
-		print("|cffffd100[江湖录]|r 诊断模式 60 秒：现在走到目标附近让它出现在屏幕上，看聊天栏的诊断行。");
+		Msg("ffd100", "诊断模式 60 秒：现在走到目标附近让它出现在屏幕上，看聊天栏的诊断行。", "Diagnostics on for 60s: walk near a target so its plate shows up, then read the chat lines.");
 	elseif cmd == "test" then
 		-- 诊断：让"在附近"页签改去 /click 一个只会"说话"的测试按钮，判定 /click 串接通道是否可用
 		if frame and frame.tabFound and not InCombatLockdown() then
-			EnsureClickButton(TEST_BUTTON):SetAttribute("macrotext", "/say 江湖录通道测试");
+			EnsureClickButton(TEST_BUTTON):SetAttribute("macrotext", "/say " .. T("江湖录通道测试", "Small World channel test"));
 			frame.tabFound:SetAttribute("macrotext", "/click " .. TEST_BUTTON);
 			frame.scanChunksTestMode = true;
-			print("|cffffd100[江湖录]|r 测试就绪：现在点窗口里的「在附近」页签——角色喊出“江湖录通道测试”= 串接通道可用；没喊 = /click 被拦截。测完 /reload 恢复。");
+			Msg("ffd100", "测试就绪：现在点窗口里的「在附近」页签——角色喊出“Small World channel test”= 串接通道可用；没喊 = /click 被拦截。测完 /reload 恢复。", "Test ready: click the Nearby tab — if your character yells the test line, /click chaining works; if not, /click is blocked. /reload afterwards to restore.");
 		else
-			print("|cffffd100[江湖录]|r 界面未就绪或正在战斗中，脱战后重试 /tlist test。");
+			Msg("ffd100", "界面未就绪或正在战斗中，脱战后重试 /tlist test。", "UI not ready or in combat — retry /tlist test after combat.");
 		end
 	elseif cmd == "bind" and rest ~= "" then
 		local key = strupper(rest);
 		if _G["TargetListScanButton"] and SetBindingClick(key, "TargetListScanButton", "LeftButton") then
 			SaveBindings(GetCurrentBindingSet());
-			print(("|cff7fff7f[江湖录]|r 已绑定 %s → 寻访。"):format(key));
+			Msg("7fff7f", "已绑定 %s → 寻访。", "Bound %s to sweep.", key);
 		else
-			print("|cffff2020[江湖录]|r 绑定失败：按键名格式如 SHIFT-T、F6。");
+			Msg("ff2020", "绑定失败：按键名格式如 SHIFT-T、F6。", "Bind failed — key names look like SHIFT-T, F6.");
 		end
 	else
 		TargetList_Toggle();
@@ -2940,7 +3173,7 @@ if Menu and Menu.ModifyMenu then
 				return;
 			end
 			rootDescription:CreateDivider();
-			rootDescription:CreateButton("添加到江湖录", function()
+			rootDescription:CreateButton(T("添加到江湖录", "Add to Small World"), function()
 				TargetList_AddName(name);
 			end);
 		end);
