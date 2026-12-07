@@ -1,0 +1,8 @@
+<Bindings>
+	<Binding name="SMALLWORLD_TOGGLE" header="SMALLWORLD">
+		SmallWorld_Toggle();
+	</Binding>
+	<Binding name="SMALLWORLD_SCAN" header="SMALLWORLD">
+		SmallWorld_Scan();
+	</Binding>
+</Bindings>

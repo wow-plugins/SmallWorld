@@ -1,4 +1,4 @@
--- 江湖录 TargetList
+-- 江湖录 SmallWorld
 -- 行走江湖，恩怨分明：维护一份故人名录；点"在附近"页签或绑定按键后，
 -- 依次对名录里的每个名字执行 /targetexact，命中即给出提示。
 -- 平时手动选中的人如果恰好在名录里，也会提醒。
@@ -8,11 +8,11 @@
 -- 界面风格参考 Dialogue UI（Peterodox）的棕色羊皮纸主题（Book 风格）：
 -- 面板底色采样自其 Theme_Brown 贴图，配深棕文字、皮革色按钮、砖红点缀。
 
-local ADDON_NAME = "TargetList";
-local MEDIA = "Interface/AddOns/TargetList/Media/";
+local ADDON_NAME = "SmallWorld";
+local MEDIA = "Interface/AddOns/SmallWorld/Media/";
 
 -- 给按键绑定界面用的标题（Bindings.xml 引用这个全局字符串；切语言时由 ApplyLocale 更新）
-TARGETLIST_HEADER = "江湖录";
+SMALLWORLD_HEADER = "江湖录";
 
 ------------------------------------------------------------------------
 -- 双语文案
@@ -39,8 +39,8 @@ end
 
 local function EvalLang()
 	-- 注意：这里不能引用文件后方的 local db（声明在后会读到全局 nil），直接看存档全局
-	if TargetListDB and (TargetListDB.locale == "zh" or TargetListDB.locale == "en") then
-		lang = TargetListDB.locale;
+	if SmallWorldDB and (SmallWorldDB.locale == "zh" or SmallWorldDB.locale == "en") then
+		lang = SmallWorldDB.locale;
 	else
 		lang = ((GetLocale and GetLocale()) == "zhCN") and "zh" or "en";
 	end
@@ -63,7 +63,7 @@ local function MsgDiag(zh, en, ...) -- 诊断行：灰色 [江湖录·诊断] �
 end
 
 EvalLang();
-TARGETLIST_HEADER = AppTitle();
+SMALLWORLD_HEADER = AppTitle();
 
 -- Dialogue UI 棕色主题配色（底色采样自本地 Theme_Brown 贴图：205,165,117）
 local BROWN       = {0.190, 0.170, 0.130}; -- 主文字（DUI DarkBrown）
@@ -82,7 +82,7 @@ local RED         = {1.000, 0.125, 0.125}; -- 命中横幅描边（DUI WarningRe
 local SLICE = 32;       -- 白色圆角贴图的 9 宫格边距
 local PSLICE = 48;      -- 羊皮纸贴图的 9 宫格边距
 
--- TargetListDB 是插件存盘的唯一数据（SavedVariables，退出或 /reload 时由客户端写进 WTF 目录）：
+-- SmallWorldDB 是插件存盘的唯一数据（SavedVariables，退出或 /reload 时由客户端写进 WTF 目录）：
 --   names        = { "名 姓", ... }                名单，按录入顺序
 --   fontSize     = 12                               名单字号，界面上的 - / + 调节
 --   ui           = { point, relPoint, x, y, w, h }  窗口位置和尺寸，拖动缩放后自动记忆
@@ -212,7 +212,7 @@ end
 
 
 
-function TargetList_NoteRenderName(name)
+function SmallWorld_NoteRenderName(name)
 	if not db.notes then
 		return nil;
 	end
@@ -391,10 +391,10 @@ local ReconcileNearby = function()
 		end
 	end
 	if removed then
-		TargetList_UpdatePill();
-		TargetList_RefreshSubTabs();
+		SmallWorld_UpdatePill();
+		SmallWorld_RefreshSubTabs();
 		if frame:IsShown() and frame.filter == "found" then
-			TargetList_ApplyFilter();
+			SmallWorld_ApplyFilter();
 		end
 	end
 end
@@ -430,7 +430,7 @@ local function GetTagList()
 	return tags;
 end
 
-function TargetList_AddName(text)
+function SmallWorld_AddName(text)
 	if not db then
 		return;
 	end
@@ -455,7 +455,7 @@ function TargetList_AddName(text)
 		if frame.plateNames then
 			for token, n in pairs(frame.plateNames) do
 				if strupper(n) == strupper(name) and UnitExists(token) then
-					TargetList_NoteNearby(name, token);
+					SmallWorld_NoteNearby(name, token);
 					break;
 				end
 			end
@@ -467,7 +467,7 @@ function TargetList_AddName(text)
 				if type(unit) == "string" and unit ~= "" then
 					local matched = MatchListedName(UnitName(unit));
 					if matched then
-						TargetList_NoteNearby(matched, unit);
+						SmallWorld_NoteNearby(matched, unit);
 					end
 				end
 			end
@@ -476,12 +476,12 @@ function TargetList_AddName(text)
 	if frame and frame.filter == "found" and not frame.nearby[strupper(name)] then
 		frame.filter = "all"; -- 刚录入的人多半不在附近，切到"全部"让他可见
 	end
-	TargetList_RefreshRows();
+	SmallWorld_RefreshRows();
 	RefreshScanSecure();
 	Msg("7fff7f", "已录入：%s", "Added: %s", name);
 end
 
-function TargetList_Remove(name)
+function SmallWorld_Remove(name)
 	if not db then
 		return;
 	end
@@ -495,18 +495,18 @@ function TargetList_Remove(name)
 	if db.notes then
 		db.notes[name] = nil;
 	end
-	TargetList_RefreshRows();
+	SmallWorld_RefreshRows();
 	RefreshScanSecure();
 	Msg("7f7f7f", "已除名：%s", "Removed: %s", name);
 end
 
-function TargetList_AddCurrentTarget()
+function SmallWorld_AddCurrentTarget()
 	local name = GetTargetName();
 	if not name then
 		Msg("ff2020", "没有选中目标，或目标名字不可读。", "No target selected, or its name is unreadable.");
 		return;
 	end
-	TargetList_AddName(name);
+	SmallWorld_AddName(name);
 end
 
 ------------------------------------------------------------------------
@@ -520,13 +520,13 @@ end
 --      照常执行自己的宏）——玩家点一次，全部批次按顺序跑完；
 --   3) 批数多到一条 /click 串都写不下时，往上再叠一层，做法相同。
 -- 分批纯属内部细节，界面上不出现；同时把这一串 /click 存成真实宏「江湖录」，
--- 可拖到动作条，或用 /tlist bind 键名 绑定快捷键。
+-- 可拖到动作条，或用 /sw bind 键名 绑定快捷键。
 -- /targetexact 只有成功时才会把目标切成该名字；命中提示由 PLAYER_TARGET_CHANGED 统一发。
 ------------------------------------------------------------------------
 
 local MACRO_CHUNK_MAX = 230; -- 宏正文上限 255 字节，留余量
-local CLICKER_PREFIX = "TargetListT"; -- 隐藏按钮的全局名前缀（/click 按名字引用）
-local TEST_BUTTON = "TargetListTest"; -- /tlist test 用的诊断按钮
+local CLICKER_PREFIX = "SmallWorldT"; -- 隐藏按钮的全局名前缀（/click 按名字引用）
+local TEST_BUTTON = "SmallWorldTest"; -- /sw test 用的诊断按钮
 
 local clickButtons = {}; -- [全局名] = 隐藏的安全按钮，按需创建后复用
 
@@ -665,21 +665,21 @@ local function FinishScan()
 	SampleHit(); -- 收尾再采一笔：目标停在谁身上，谁就算找到
 	local plateHits = NamesFromNameplates();
 	for _, name in ipairs(plateHits) do
-		TargetList_NoteNearby(name); -- 并入实时集合：姓名板看到 = 在附近（新面孔按策略弹横幅）
+		SmallWorld_NoteNearby(name); -- 并入实时集合：姓名板看到 = 在附近（新面孔按策略弹横幅）
 	end
 	frame.batchActive = false;
 	local hits = frame.batchHits or {};
 	for _, name in ipairs(hits) do
-		TargetList_NoteNearby(name); -- 寻访命中 = 刚刚点中过目标，必然在附近（本客户端宏切换目标不触发目标事件，必须显式入列）
+		SmallWorld_NoteNearby(name); -- 寻访命中 = 刚刚点中过目标，必然在附近（本客户端宏切换目标不触发目标事件，必须显式入列）
 	end
 	if #hits > 0 then
 		frame.filter = "found"; -- 有命中：切到"在附近"实时视图
-		TargetList_RefreshSubTabs(); -- 视图变了，子页签按实时集合重算
+		SmallWorld_RefreshSubTabs(); -- 视图变了，子页签按实时集合重算
 		Msg("ff2020", "寻访完成，在附近 %d 人：%s", "Sweep done — %d nearby: %s", #hits, table.concat(hits, T("、", ", ")));
 	end
 	-- 0 命中不打印：胶囊计数和"在附近"列表本身就是结果
 	if frame:IsShown() then
-		TargetList_ApplyFilter();
+		SmallWorld_ApplyFilter();
 	end
 end
 
@@ -775,9 +775,9 @@ function RefreshScanSecure()
 end
 
 -- 兼容旧入口（按键绑定/命令）：给出指引
-function TargetList_Scan()
-	Msg("ffd100", "寻访请点窗口里的「在附近」页签；或 /tlist bind 键名 绑定快捷键；宏也可拖到动作条。", "Click the Nearby tab to sweep; or /tlist bind <key>; the macro can also be dragged to your action bar.");
-	TargetList_Toggle();
+function SmallWorld_Scan()
+	Msg("ffd100", "寻访请点窗口里的「在附近」页签；或 /sw bind 键名 绑定快捷键；宏也可拖到动作条。", "Click the Nearby tab to sweep; or /sw bind <key>; the macro can also be dragged to your action bar.");
+	SmallWorld_Toggle();
 end
 
 ------------------------------------------------------------------------
@@ -787,7 +787,7 @@ end
 -- 实时相逢（参考 ForeverGuide 稀有怪提示）：姓名板出现时，单位在名录里就计入
 -- frame.nearby（进入/离开成对事件维护的实时集合）。
 -- 姓名板证据（含寻访命中）：进"在附近"实时集合
-function TargetList_NoteNearby(name, token)
+function SmallWorld_NoteNearby(name, token)
 	if frame and frame.batchActive then
 		AddHit(name); -- 去重后计入本批
 	end
@@ -808,15 +808,15 @@ function TargetList_NoteNearby(name, token)
 		PlayAlertSound();
 		Msg("ff2020", "相逢 |cffff6060%s|r 出现在附近！", "Small world! |cffff6060%s|r just showed up!", name);
 	end
-	TargetList_UpdatePill();
-	TargetList_RefreshSubTabs(); -- 在附近集合变了，子页签跟着当前视图重算
+	SmallWorld_UpdatePill();
+	SmallWorld_RefreshSubTabs(); -- 在附近集合变了，子页签跟着当前视图重算
 	if frame:IsShown() and frame.filter == "found" then
-		TargetList_ApplyFilter();
+		SmallWorld_ApplyFilter();
 	end
 end
 
 -- 胶囊：附近故人数量的实时小指示器。有人时显示，点开主窗口，无人自动隐藏
-function TargetList_UpdatePill()
+function SmallWorld_UpdatePill()
 	if not frame or not frame.pill then
 		return;
 	end
@@ -952,7 +952,7 @@ local function CreateStyledButton(parent, text, primary, width, secureName, heig
 	return btn;
 end
 
-function TargetList_RefreshRows()
+function SmallWorld_RefreshRows()
 	if not frame then
 		return;
 	end
@@ -1023,12 +1023,12 @@ function TargetList_RefreshRows()
 		row.tagBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp");
 		row.tagBtn:SetScript("OnClick", function(b, button)
 			if button == "RightButton" then
-				TargetList_SetRowTagNamed(name, nil);
+				SmallWorld_SetRowTagNamed(name, nil);
 				row.tagText:SetText(T("标签", "Tag"));
 				row.tagText:SetTextColor(unpack(BROWN_FAINT));
-				TargetList_RefreshSubTabs();
+				SmallWorld_RefreshSubTabs();
 			else
-				TargetList_OpenTagMenu(name, b);
+				SmallWorld_OpenTagMenu(name, b);
 			end
 		end);
 		label:SetTextColor(unpack(BROWN));
@@ -1078,7 +1078,7 @@ function TargetList_RefreshRows()
 			noteText:SetTextColor(unpack(BROWN));
 			hl:SetAlpha(0.10);
 			GameTooltip:SetOwner(noteBtn, "ANCHOR_LEFT");
-			local rendered = TargetList_NoteRenderName(name);
+			local rendered = SmallWorld_NoteRenderName(name);
 			GameTooltip:SetText(T("备注", "Note"), 0.96, 0.80, 0.40, 1);
 			if rendered then
 				GameTooltip:AddLine(rendered, 1, 1, 1, 1);
@@ -1093,7 +1093,7 @@ function TargetList_RefreshRows()
 			GameTooltip:Hide();
 		end);
 		noteBtn:SetScript("OnClick", function()
-			TargetList_OpenNoteEditor(name);
+			SmallWorld_OpenNoteEditor(name);
 		end);
 
 		-- 删除两段确认：第一次点变"确认"（红底醒目），再点才真删；鼠标移开复原
@@ -1135,7 +1135,7 @@ function TargetList_RefreshRows()
 				delArm:SetAlpha(0.9);
 				return;
 			end
-			TargetList_Remove(name);
+			SmallWorld_Remove(name);
 		end);
 
 		if frame.compact then
@@ -1149,15 +1149,15 @@ function TargetList_RefreshRows()
 		rows[#rows + 1] = row;
 	end
 
-	TargetList_RefreshSubTabs();
+	SmallWorld_RefreshSubTabs();
 	if frame.RefreshTagList then
 		frame.RefreshTagList(); -- 行重建时同步设置页的标签列表（选中态/名字可能变了）
 	end
-	TargetList_ApplyFilter();
+	SmallWorld_ApplyFilter();
 end
 
 -- 调名单字号（- / + 各 1 号），存在 db.fontSize；面板和名单一起重排
-function TargetList_StepFontSize(delta)
+function SmallWorld_StepFontSize(delta)
 	db.fontSize = math.max(8, math.min(32, db.fontSize + delta));
 	if InCombatLockdown() then
 		frame.panelDirty = true; -- 战斗中按钮尺寸不能动，脱战后重排
@@ -1166,11 +1166,11 @@ function TargetList_StepFontSize(delta)
 	end
 	ApplyPanelScale();
 	LayoutPanel();
-	TargetList_RefreshRows();
+	SmallWorld_RefreshRows();
 end
 
 -- 标签过滤子页签：动态收集名单在用的标签，首位「全部」；无标签或设置页时整行隐藏
-function TargetList_RefreshSubTabs()
+function SmallWorld_RefreshSubTabs()
 	if not frame or not frame.subTabBar then
 		return;
 	end
@@ -1201,7 +1201,7 @@ function TargetList_RefreshSubTabs()
 		LayoutPanel(); -- 子页签行出现/消失，名单区要跟着挪
 	end
 	if filterReset then
-		TargetList_ApplyFilter();
+		SmallWorld_ApplyFilter();
 	end
 	if #order == 0 then
 		return;
@@ -1232,8 +1232,8 @@ function TargetList_RefreshSubTabs()
 	end
 	chip(T("全部", "All"), false, frame.tagFilter == nil, function()
 		frame.tagFilter = nil;
-		TargetList_RefreshSubTabs();
-		TargetList_ApplyFilter();
+		SmallWorld_RefreshSubTabs();
+		SmallWorld_ApplyFilter();
 	end);
 	for _, tagName in ipairs(order) do
 		local tag = tagName;
@@ -1244,17 +1244,17 @@ function TargetList_RefreshSubTabs()
 			else
 				frame.tagFilter = tag;
 			end
-			TargetList_RefreshSubTabs();
-			TargetList_ApplyFilter();
+			SmallWorld_RefreshSubTabs();
+			SmallWorld_ApplyFilter();
 		end);
 	end
 end
 
 -- 行标签下拉菜单：列出全部自定义标签 + 清除；点外面/ESC 关闭
 local tagMenuFrame, tagMenuShade;
-function TargetList_OpenTagMenu(name, anchor)
+function SmallWorld_OpenTagMenu(name, anchor)
 	if not tagMenuFrame then
-		tagMenuShade = CreateFrame("Button", "TargetListTagMenuShade", UIParent);
+		tagMenuShade = CreateFrame("Button", "SmallWorldTagMenuShade", UIParent);
 		tagMenuShade:SetFrameStrata("TOOLTIP");
 		tagMenuShade:SetFrameLevel(900);
 		tagMenuShade:EnableMouse(true);
@@ -1264,13 +1264,13 @@ function TargetList_OpenTagMenu(name, anchor)
 		tagMenuShade:SetScript("OnClick", function()
 			tagMenuFrame:Hide();
 		end);
-		tagMenuFrame = CreateFrame("Frame", "TargetListTagMenu", UIParent);
+		tagMenuFrame = CreateFrame("Frame", "SmallWorldTagMenu", UIParent);
 		tagMenuFrame:SetFrameStrata("TOOLTIP");
 		tagMenuFrame:SetFrameLevel(910);
 		Rounded(tagMenuFrame, "BACKGROUND", {0.060, 0.055, 0.070}, 0.92):SetAllPoints(true);
 		RoundedBorder(tagMenuFrame, "OVERLAY", {0.850, 0.680, 0.330}, 0.90):SetAllPoints(true);
 		if UISpecialFrames then
-			UISpecialFrames[#UISpecialFrames + 1] = "TargetListTagMenu";
+			UISpecialFrames[#UISpecialFrames + 1] = "SmallWorldTagMenu";
 		end
 		tagMenuFrame:HookScript("OnHide", function()
 			tagMenuShade:Hide();
@@ -1320,14 +1320,14 @@ function TargetList_OpenTagMenu(name, anchor)
 	for _, ct in ipairs(GetTagList()) do
 		local tag = ct.name;
 		menuItem(tag, true, function()
-			TargetList_SetRowTagNamed(name, tag);
-			TargetList_RefreshRows();
+			SmallWorld_SetRowTagNamed(name, tag);
+			SmallWorld_RefreshRows();
 			tagMenuFrame:Hide();
 		end);
 	end
 	menuItem(T("清除标签", "Clear tag"), false, function()
-		TargetList_SetRowTagNamed(name, nil);
-		TargetList_RefreshRows();
+		SmallWorld_SetRowTagNamed(name, nil);
+		SmallWorld_RefreshRows();
 		tagMenuFrame:Hide();
 	end);
 	tagMenuFrame:SetWidth(maxW);
@@ -1343,9 +1343,9 @@ end
 
 -- 重逢音效选择弹窗：列出提示类候选，点条目 = 选中并试听；点外面/ESC 关闭
 local soundMenuFrame, soundMenuShade;
-function TargetList_OpenSoundMenu(anchor, onPick)
+function SmallWorld_OpenSoundMenu(anchor, onPick)
 	if not soundMenuFrame then
-		soundMenuShade = CreateFrame("Button", "TargetListSoundMenuShade", UIParent);
+		soundMenuShade = CreateFrame("Button", "SmallWorldSoundMenuShade", UIParent);
 		soundMenuShade:SetFrameStrata("TOOLTIP");
 		soundMenuShade:SetFrameLevel(900);
 		soundMenuShade:EnableMouse(true);
@@ -1355,13 +1355,13 @@ function TargetList_OpenSoundMenu(anchor, onPick)
 		soundMenuShade:SetScript("OnClick", function()
 			soundMenuFrame:Hide();
 		end);
-		soundMenuFrame = CreateFrame("Frame", "TargetListSoundMenu", UIParent);
+		soundMenuFrame = CreateFrame("Frame", "SmallWorldSoundMenu", UIParent);
 		soundMenuFrame:SetFrameStrata("TOOLTIP");
 		soundMenuFrame:SetFrameLevel(910);
 		Rounded(soundMenuFrame, "BACKGROUND", {0.060, 0.055, 0.070}, 0.92):SetAllPoints(true);
 		RoundedBorder(soundMenuFrame, "OVERLAY", {0.850, 0.680, 0.330}, 0.90):SetAllPoints(true);
 		if UISpecialFrames then
-			UISpecialFrames[#UISpecialFrames + 1] = "TargetListSoundMenu";
+			UISpecialFrames[#UISpecialFrames + 1] = "SmallWorldSoundMenu";
 		end
 		soundMenuFrame:HookScript("OnHide", function()
 			soundMenuShade:Hide();
@@ -1460,9 +1460,9 @@ end
 -- 通用选择弹窗（设置页下拉用）：entries = { { label, value }, ... }，点条目回调 onPick(value)；
 -- 点外面/ESC 关闭。结构和音效菜单一致（近黑底 + 米亮悬停 + 文字随字号）
 local choiceMenuFrame, choiceMenuShade;
-function TargetList_OpenChoiceMenu(anchor, entries, onPick)
+function SmallWorld_OpenChoiceMenu(anchor, entries, onPick)
 	if not choiceMenuFrame then
-		choiceMenuShade = CreateFrame("Button", "TargetListChoiceMenuShade", UIParent);
+		choiceMenuShade = CreateFrame("Button", "SmallWorldChoiceMenuShade", UIParent);
 		choiceMenuShade:SetFrameStrata("TOOLTIP");
 		choiceMenuShade:SetFrameLevel(900);
 		choiceMenuShade:EnableMouse(true);
@@ -1472,13 +1472,13 @@ function TargetList_OpenChoiceMenu(anchor, entries, onPick)
 		choiceMenuShade:SetScript("OnClick", function()
 			choiceMenuFrame:Hide();
 		end);
-		choiceMenuFrame = CreateFrame("Frame", "TargetListChoiceMenu", UIParent);
+		choiceMenuFrame = CreateFrame("Frame", "SmallWorldChoiceMenu", UIParent);
 		choiceMenuFrame:SetFrameStrata("TOOLTIP");
 		choiceMenuFrame:SetFrameLevel(910);
 		Rounded(choiceMenuFrame, "BACKGROUND", {0.060, 0.055, 0.070}, 0.92):SetAllPoints(true);
 		RoundedBorder(choiceMenuFrame, "OVERLAY", {0.850, 0.680, 0.330}, 0.90):SetAllPoints(true);
 		if UISpecialFrames then
-			UISpecialFrames[#UISpecialFrames + 1] = "TargetListChoiceMenu";
+			UISpecialFrames[#UISpecialFrames + 1] = "SmallWorldChoiceMenu";
 		end
 		choiceMenuFrame:HookScript("OnHide", function()
 			choiceMenuShade:Hide();
@@ -1539,7 +1539,7 @@ end
 
 -- 按当前视图摆放名单行：全部，或只留"在附近"的人。
 -- 只动行容器（普通框架）的显示和位置，战斗中也能切换
-function TargetList_ApplyFilter()
+function SmallWorld_ApplyFilter()
 	if not frame.rowsChild then
 		return;
 	end
@@ -1595,7 +1595,7 @@ local function CreateUI()
 		return;
 	end
 
-	frame = CreateFrame("Frame", "TargetListFrame", UIParent);
+	frame = CreateFrame("Frame", "SmallWorldFrame", UIParent);
 	frame:SetResizable(true);
 	-- 宽度上限放宽到屏幕宽的 80%（高度仍 820）；屏幕宽登录早期可能还没定准，进世界后再校准一次
 	local maxW = math.floor(((GetScreenWidth and GetScreenWidth()) or 1024) * 0.8 + 0.5);
@@ -1619,7 +1619,7 @@ local function CreateUI()
 	frame:HookScript("OnHide", SavePosition);
 	-- ESC 关闭（该机制若被客户端移除则自动跳过，不报错）
 	if UISpecialFrames then
-		UISpecialFrames[#UISpecialFrames + 1] = "TargetListFrame";
+		UISpecialFrames[#UISpecialFrames + 1] = "SmallWorldFrame";
 	end
 
 	if db.ui then
@@ -1735,9 +1735,9 @@ local function CreateUI()
 			frame.rowsDirty = true;
 		else
 			LayoutPanel();
-			TargetList_RefreshRows();
+			SmallWorld_RefreshRows();
 		end
-		TargetList_ApplyCompact();
+		SmallWorld_ApplyCompact();
 	end);
 
 	-- 左侧菜单栏：名单 / 设置（竖排样式按钮，右缘一条细分隔线）
@@ -1753,7 +1753,7 @@ local function CreateUI()
 	btnList:SetPoint("TOPLEFT", menuBar, "TOPLEFT", 5, 12);
 	btnList:SetScript("OnClick", function()
 		frame.activePage = "list";
-		TargetList_SwitchPage();
+		SmallWorld_SwitchPage();
 	end);
 	frame.btnList = btnList;
 	frame.btnListText = btnList.label;
@@ -1761,7 +1761,7 @@ local function CreateUI()
 	btnSettings:SetPoint("TOPLEFT", btnList, "BOTTOMLEFT", 0, 12);
 	btnSettings:SetScript("OnClick", function()
 		frame.activePage = "settings";
-		TargetList_SwitchPage();
+		SmallWorld_SwitchPage();
 	end);
 	frame.btnSettings = btnSettings;
 	frame.btnSettingsText = btnSettings.label;
@@ -1790,12 +1790,12 @@ local function CreateUI()
 	local settingsMinus = CreateStyledButton(settingsPanel, "-", false, 26);
 	settingsMinus:SetPoint("LEFT", settingsFontLabel, "RIGHT", 8, 0);
 	settingsMinus:SetScript("OnClick", function()
-		TargetList_StepFontSize(-1);
+		SmallWorld_StepFontSize(-1);
 	end);
 	local settingsPlus = CreateStyledButton(settingsPanel, "+", false, 26);
 	settingsPlus:SetPoint("LEFT", settingsMinus, "RIGHT", 8, 0);
 	settingsPlus:SetScript("OnClick", function()
-		TargetList_StepFontSize(1);
+		SmallWorld_StepFontSize(1);
 	end);
 	frame.settingsFontLabel = settingsFontLabel;
 	frame.settingsMinus = settingsMinus;
@@ -1927,7 +1927,7 @@ local function CreateUI()
 	soundSelBtn:SetPoint("BOTTOM", soundRow, "BOTTOM", 0, 0);
 	RegText(soundSelBtn.label, baseFontSize);
 	soundSelBtn:SetScript("OnClick", function()
-		TargetList_OpenSoundMenu(soundSelBtn, function(key)
+		SmallWorld_OpenSoundMenu(soundSelBtn, function(key)
 			db.soundKey = key;
 			soundSelBtn:SetText(key == "NONE" and T("无", "None") or key);
 		end);
@@ -1972,7 +1972,7 @@ local function CreateUI()
 	end
 	langSelBtn:SetText(LangModeLabel(CurrentLangMode()));
 	langSelBtn:SetScript("OnClick", function()
-		TargetList_OpenChoiceMenu(langSelBtn, {
+		SmallWorld_OpenChoiceMenu(langSelBtn, {
 			{ label = T("跟随客户端", "Follow client"), value = "auto" },
 			{ label = "中文", value = "zh" },
 			{ label = "English", value = "en" },
@@ -2089,13 +2089,13 @@ local function CreateUI()
 					delArm:SetAlpha(0.9);
 					return;
 				end
-				TargetList_RemoveCustomTag(ct.name);
+				SmallWorld_RemoveCustomTag(ct.name);
 				if selectedTag == ct.name then
 					SelectTag(nil);
 				else
 					RefreshTagList();
 				end
-				TargetList_RefreshRows();
+				SmallWorld_RefreshRows();
 			end);
 		end
 		tagListChild:SetHeight(5 * pitch);
@@ -2115,16 +2115,16 @@ local function CreateUI()
 			return;
 		end
 		if selectedTag then
-			TargetList_UpdateCustomTag(selectedTag, newName, tagColor);
+			SmallWorld_UpdateCustomTag(selectedTag, newName, tagColor);
 		else
-			if not TargetList_AddCustomTag(newName, tagColor) then
+			if not SmallWorld_AddCustomTag(newName, tagColor) then
 				Msg("ffd100", "已有同名标签。", "That tag name already exists.");
 				return;
 			end
 			tagListPage = math.max(1, math.ceil(#(db.customTags or {}) / 10)); -- 新标签排在末尾，翻到它那页
 		end
 		SelectTag(nil); -- 清空文本框，回到新建态
-		TargetList_RefreshRows();
+		SmallWorld_RefreshRows();
 	end);
 	tagPrevBtn:SetScript("OnClick", function()
 		if tagListPage > 1 then
@@ -2194,7 +2194,7 @@ local function CreateUI()
 		inputBorder:SetVertexColor(BROWN[1], BROWN[2], BROWN[3], 0.4);
 	end);
 	input:SetScript("OnEnterPressed", function(self)
-		TargetList_AddName(self:GetText());
+		SmallWorld_AddName(self:GetText());
 		self:SetText("");
 		self:ClearFocus();
 	end);
@@ -2202,7 +2202,7 @@ local function CreateUI()
 	local add = CreateStyledButton(frame, T("录入", "Add"), false, 60);
 	add:SetPoint("LEFT", inputWrap, "RIGHT", 8, 0);
 	add:SetScript("OnClick", function()
-		TargetList_AddName(input:GetText());
+		SmallWorld_AddName(input:GetText());
 		input:SetText("");
 	end);
 	RegButton(add, 60, 26);
@@ -2213,7 +2213,7 @@ local function CreateUI()
 	-- 加当前目标
 	local addCur = CreateStyledButton(frame, T("加当前目标", "Add target"), false, 120);
 	addCur:SetScript("OnClick", function()
-		TargetList_AddCurrentTarget();
+		SmallWorld_AddCurrentTarget();
 	end);
 	RegButton(addCur, 120, 26);
 	RegText(addCur.label, baseFontSize);
@@ -2225,7 +2225,7 @@ local function CreateUI()
 
 	-- 视图页签：常显。"在附近"是安全按钮——点它 = 完整寻访一次（收尾统一由 FinishScan 切视图）；
 	-- "全部"只是普通的显示切换
-	local tabFound = CreateStyledButton(frame, T("在附近", "Nearby"), false, 76, "TargetListFoundTab");
+	local tabFound = CreateStyledButton(frame, T("在附近", "Nearby"), false, 76, "SmallWorldFoundTab");
 	tabFound:SetAttribute("type", "macro");
 	tabFound:SetAttribute("macrotext", "");
 	tabFound:RegisterForClicks("AnyUp");
@@ -2234,16 +2234,16 @@ local function CreateUI()
 	end);
 	tabFound:SetScript("PostClick", function()
 		frame.filter = "found";
-		TargetList_RefreshSubTabs(); -- 视图切到在附近，子页签按实时集合重算
-		TargetList_ApplyFilter();
+		SmallWorld_RefreshSubTabs(); -- 视图切到在附近，子页签按实时集合重算
+		SmallWorld_ApplyFilter();
 		ScheduleFinish();
 	end);
 	local tabAll = CreateStyledButton(frame, T("全部", "All"), true, 56);
 	tabAll:SetScript("OnClick", function()
 		frame.filter = "all";
 		frame.tagFilter = nil; -- 切"全部"时同时重置标签过滤
-		TargetList_RefreshSubTabs();
-		TargetList_ApplyFilter();
+		SmallWorld_RefreshSubTabs();
+		SmallWorld_ApplyFilter();
 	end);
 	frame.tabAll = tabAll;
 	frame.tabFound = tabFound;
@@ -2281,15 +2281,15 @@ local function CreateUI()
 	frame.emptyText = emptyText;
 
 	-- 承载隐藏安全按钮的常驻隐形面板：不挂在主窗口下，关窗后照样能用
-	local clickHolder = CreateFrame("Frame", "TargetListClickHolder", UIParent);
+	local clickHolder = CreateFrame("Frame", "SmallWorldClickHolder", UIParent);
 	clickHolder:SetSize(1, 1);
 	clickHolder:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0);
 	clickHolder:SetFrameStrata("BACKGROUND");
 	frame.clickHolder = clickHolder;
 
-	-- 扫描入口（不可见）：动作条宏「江湖录」和 /tlist bind 的按键绑定都要点一个具名
+	-- 扫描入口（不可见）：动作条宏「江湖录」和 /sw bind 的按键绑定都要点一个具名
 	-- 按钮；窗口里的寻访入口是"在附近"页签，与它走同一条宏
-	local scan = CreateFrame("Button", "TargetListScanButton", clickHolder, "SecureActionButtonTemplate");
+	local scan = CreateFrame("Button", "SmallWorldScanButton", clickHolder, "SecureActionButtonTemplate");
 	scan:SetSize(1, 1);
 	scan:SetAttribute("type", "macro");
 	scan:SetAttribute("macrotext", "");
@@ -2301,7 +2301,7 @@ local function CreateUI()
 	frame.scanBtn = scan;
 
 	-- 备注编辑器：屏幕正中，左侧多行输入（令牌原文），右侧分组标签面板，底部保存/取消
-	local editor = CreateFrame("Frame", "TargetListNoteEditor", UIParent);
+	local editor = CreateFrame("Frame", "SmallWorldNoteEditor", UIParent);
 	editor:SetSize(560, 336);
 	editor:SetPoint("CENTER", UIParent, "CENTER", 0, 30);
 	editor:SetFrameStrata("TOOLTIP"); -- 必须高于主窗口的 DIALOG 层级，否则整个编辑器被主窗口盖住
@@ -2313,7 +2313,7 @@ local function CreateUI()
 	Textured(editor, "BORDER", "Parchment.png", PSLICE):SetAllPoints(true);
 	Textured(editor, "OVERLAY", "ParchmentBorder.png", PSLICE):SetAllPoints(true);
 	editor:Hide();
-	tinsert(UISpecialFrames, "TargetListNoteEditor");
+	tinsert(UISpecialFrames, "SmallWorldNoteEditor");
 
 	local editorTitle = editor:CreateFontString(nil, "OVERLAY", "SystemFont_Large");
 	editorTitle:SetPoint("TOPLEFT", editor, "TOPLEFT", 20, -18);
@@ -2391,7 +2391,7 @@ local function CreateUI()
 			tbText:SetTextColor(1, 0.96, 0.85);
 			tb:SetScript("OnClick", function()
 				if it.custom then
-					TargetList_ToggleTimePicker();
+					SmallWorld_ToggleTimePicker();
 					return;
 				end
 				local snap = NoteSnapshot(it);
@@ -2526,7 +2526,7 @@ local function CreateUI()
 			db.notes[frame.editorName] = nil;
 		end
 		editor:Hide();
-		TargetList_RefreshRows();
+		SmallWorld_RefreshRows();
 	end);
 	local editorCancel = CreateStyledButton(editor, T("取消", "Cancel"), false, 84);
 	editorCancel:SetPoint("RIGHT", editorSave, "LEFT", -8, 0);
@@ -2561,7 +2561,7 @@ local function CreateUI()
 	-- 宽横幅提示已按需求移除：重逢 = 音效（可选"无"）+ 胶囊数字 + 聊天行，足够
 
 	-- 胶囊：附近故人数量的实时小指示器；点一下展开主窗口，可拖动、位置记忆
-	local pill = CreateFrame("Button", "TargetListPill", UIParent, "InsecureActionButtonTemplate");
+	local pill = CreateFrame("Button", "SmallWorldPill", UIParent, "InsecureActionButtonTemplate");
 	pill:SetSize(72, 22);
 	if db.pillUi then
 		pill:SetPoint(db.pillUi.point, UIParent, db.pillUi.relPoint, db.pillUi.x, db.pillUi.y);
@@ -2590,8 +2590,8 @@ local function CreateUI()
 			return;
 		end
 		frame.filter = "found";
-		TargetList_RefreshSubTabs(); -- 开窗切到"在附近"，子页签必须按实时集合重算，不能残留全部视图的标签
-		TargetList_ApplyFilter();
+		SmallWorld_RefreshSubTabs(); -- 开窗切到"在附近"，子页签必须按实时集合重算，不能残留全部视图的标签
+		SmallWorld_ApplyFilter();
 		frame:Show();
 	end);
 	local pillBg = Rounded(pill, "BACKGROUND", {0.050, 0.050, 0.070}, 0.85);
@@ -2608,15 +2608,15 @@ local function CreateUI()
 
 	ApplyPanelScale();
 	LayoutPanel();
-	TargetList_RefreshRows();
-	TargetList_ApplyCompact();
-	TargetList_UpdatePill();
+	SmallWorld_RefreshRows();
+	SmallWorld_ApplyCompact();
+	SmallWorld_UpdatePill();
 
 	-- 切语言（设置页「语言」行触发）：按 db.locale 重定语言，重设全部登记文案，
 	-- 再让行/计数/胶囊这些动态文字按新语言重建。安全：都不碰保护属性
 	frame.ApplyLocale = function()
 		EvalLang();
-		TARGETLIST_HEADER = AppTitle();
+		SMALLWORLD_HEADER = AppTitle();
 		for _, item in ipairs(frame.localeTexts) do
 			item[1]:SetText(T(item[2], item[3]));
 		end
@@ -2626,8 +2626,8 @@ local function CreateUI()
 			frame.editorTitle:SetText(T("备注：%s", "Note: %s"):format(frame.editorName));
 		end
 		langSelBtn:SetText(LangModeLabel(CurrentLangMode()));
-		TargetList_RefreshRows(); -- 行占位（标签/备注/删除）按新语言重建，连带子页签与计数
-		TargetList_UpdatePill();
+		SmallWorld_RefreshRows(); -- 行占位（标签/备注/删除）按新语言重建，连带子页签与计数
+		SmallWorld_UpdatePill();
 	end
 end
 
@@ -2745,7 +2745,7 @@ local function CreateMinimapButton()
 		return;
 	end
 
-	local btn = CreateFrame("Button", "TargetListMinimapButton", Minimap);
+	local btn = CreateFrame("Button", "SmallWorldMinimapButton", Minimap);
 	btn:SetFrameStrata("MEDIUM");
 	btn:SetFrameLevel(8);
 	btn:SetSize(36, 36);
@@ -2789,7 +2789,7 @@ local function CreateMinimapButton()
 			dragged = false; -- 拖完松手的那一下不当作点击
 			return;
 		end
-		TargetList_Toggle();
+		SmallWorld_Toggle();
 	end);
 	btn:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT");
@@ -2806,7 +2806,7 @@ local function CreateMinimapButton()
 	PlaceMinimapButton(btn, db.minimapAngle or math.rad(215));
 end
 
-function TargetList_Toggle()
+function SmallWorld_Toggle()
 	if not frame then
 		return;
 	end
@@ -2816,14 +2816,14 @@ function TargetList_Toggle()
 		-- 打开默认"在附近"：列表由姓名板进出事件实时维护，无需扫描；
 		-- 「在附近」页签的完整寻访可让目标停在故人身上
 		frame.filter = "found";
-		TargetList_RefreshSubTabs(); -- 开窗切到"在附近"，子页签必须按实时集合重算，不能残留全部视图的标签
-		TargetList_ApplyFilter();
+		SmallWorld_RefreshSubTabs(); -- 开窗切到"在附近"，子页签必须按实时集合重算，不能残留全部视图的标签
+		SmallWorld_ApplyFilter();
 		frame:Show();
 	end
 end
 
 -- 自定义时间小面板的开关：打开时预填当前时间
-function TargetList_ToggleTimePicker()
+function SmallWorld_ToggleTimePicker()
 	local tp = frame and frame.timePopover;
 	if not tp then
 		return;
@@ -2843,7 +2843,7 @@ end
 
 -- 打开某位故人的备注编辑器
 -- 添加自定义标签
-function TargetList_AddCustomTag(name, hex)
+function SmallWorld_AddCustomTag(name, hex)
 	if not name or name == "" then return false end
 	for _, ct in ipairs(db.customTags) do
 		if ct.name == name then return false end
@@ -2853,7 +2853,7 @@ function TargetList_AddCustomTag(name, hex)
 end
 
 -- 删除自定义标签（同步清除故人绑定）
-function TargetList_RemoveCustomTag(tagName)
+function SmallWorld_RemoveCustomTag(tagName)
 	for i = #db.customTags, 1, -1 do
 		if db.customTags[i].name == tagName then
 			table.remove(db.customTags, i);
@@ -2867,7 +2867,7 @@ function TargetList_RemoveCustomTag(tagName)
 end
 
 -- 修改标签颜色
-function TargetList_SetTagColor(tagName, hex)
+function SmallWorld_SetTagColor(tagName, hex)
 	for _, ct in ipairs(db.customTags) do
 		if ct.name == tagName then
 			ct.hex = hex;
@@ -2877,7 +2877,7 @@ function TargetList_SetTagColor(tagName, hex)
 end
 
 -- 改名/改色（改名时同步故人身上的绑定）
-function TargetList_UpdateCustomTag(oldName, newName, hex)
+function SmallWorld_UpdateCustomTag(oldName, newName, hex)
 	for _, ct in ipairs(db.customTags) do
 		if ct.name == oldName then
 			if newName and newName ~= "" and newName ~= oldName then
@@ -2898,13 +2898,13 @@ function TargetList_UpdateCustomTag(oldName, newName, hex)
 end
 
 -- 给故人设置标签
-function TargetList_SetRowTagNamed(name, tagName)
+function SmallWorld_SetRowTagNamed(name, tagName)
 	db.nameTags = db.nameTags or {};
 	db.nameTags[name] = tagName;
 end
 
 -- 简洁模式的显隐：加当前目标在窄窗里放不下，暂隐（设置页本来就隐藏）
-function TargetList_ApplyCompact()
+function SmallWorld_ApplyCompact()
 	if frame and frame.addCur then
 		frame.addCur:SetShown(frame.activePage ~= "settings" and not frame.compact);
 	end
@@ -2914,7 +2914,7 @@ function TargetList_ApplyCompact()
 end
 
 -- 页签切换：名单 / 设置
-function TargetList_SwitchPage()
+function SmallWorld_SwitchPage()
 	if not frame or not frame.settingsPanel then return end
 	local isSettings = frame.activePage == "settings";
 	-- 名单内容控件
@@ -2933,11 +2933,11 @@ function TargetList_SwitchPage()
 	-- 菜单按钮选中态（样式按钮：选中用主色底，未选中用普通底）
 	SetButtonPrimary(frame.btnList, not isSettings);
 	SetButtonPrimary(frame.btnSettings, isSettings);
-	TargetList_RefreshSubTabs();
+	SmallWorld_RefreshSubTabs();
 	LayoutPanel();
 end
 
-function TargetList_OpenNoteEditor(name)
+function SmallWorld_OpenNoteEditor(name)
 	if not frame or not frame.editorEdit then
 		return;
 	end
@@ -2962,8 +2962,14 @@ eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD");
 eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA");
 eventFrame:SetScript("OnEvent", function(_, event, arg1)
 	if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
-		TargetListDB = TargetListDB or { names = {} };
-		db = TargetListDB;
+		-- 存档迁移：tlist 时代的存档键原样收编（同一张表换个键名，数据零丢失）。
+		-- 旧键名必须保持字面量（_G. 前缀），不能被任何全局重命名误伤
+		if not SmallWorldDB and _G.TargetListDB then
+			SmallWorldDB = _G.TargetListDB;
+		end
+		_G.TargetListDB = nil;
+		SmallWorldDB = SmallWorldDB or { names = {} };
+		db = SmallWorldDB;
 		db.notes = db.notes or {};
 		db.customTags = db.customTags or {};
 		db.nameTags = db.nameTags or {};
@@ -2988,7 +2994,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			if C_Timer and C_Timer.NewTicker then
 				C_Timer.NewTicker(2, ReconcileNearby);
 			end
-			Msg("7fff7f", "已开启。/tlist 或小地图按钮打开名录；宏已生成，可拖到动作条，或 /tlist bind 键名 绑定快捷键。", "Small World is on. /tlist or the minimap button opens the list; the SmallWorld macro is ready for your action bar, or /tlist bind <key>.");
+			Msg("7fff7f", "已开启。/smallworld 或小地图按钮打开名录；宏已生成，可拖到动作条，或 /sw bind 键名 绑定快捷键。", "Small World is on. /smallworld or the minimap button opens the list; the SmallWorld macro is ready for your action bar, or /sw bind <key>.");
 		else
 			Msg("ff2020", "界面初始化出错：%s", "UI init failed: %s", err);
 		end
@@ -3018,7 +3024,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 				end
 				frame.plateNames[arg1] = name or ((second and second ~= "" and second ~= (GetRealmName and GetRealmName())) and (first .. " " .. second) or first);
 				if name then
-					TargetList_NoteNearby(name, arg1);
+					SmallWorld_NoteNearby(name, arg1);
 				end
 			end
 		end
@@ -3052,11 +3058,11 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			end
 			if not still and frame.nearby then
 				frame.nearby[strupper(name)] = nil; -- 离开视野：静默减员
-				TargetList_RefreshSubTabs(); -- 在附近集合变了，子页签跟着当前视图重算
+				SmallWorld_RefreshSubTabs(); -- 在附近集合变了，子页签跟着当前视图重算
 			end
-			TargetList_UpdatePill();
+			SmallWorld_UpdatePill();
 			if frame:IsShown() and frame.filter == "found" then
-				TargetList_ApplyFilter();
+				SmallWorld_ApplyFilter();
 			end
 		end
 	elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
@@ -3071,10 +3077,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			if frame.plateNames then
 				wipe(frame.plateNames);
 			end
-			TargetList_UpdatePill();
-			TargetList_RefreshSubTabs();
+			SmallWorld_UpdatePill();
+			SmallWorld_RefreshSubTabs();
 			if frame:IsShown() and frame.filter == "found" then
-				TargetList_ApplyFilter();
+				SmallWorld_ApplyFilter();
 			end
 		end
 	elseif event == "PLAYER_REGEN_ENABLED" then
@@ -3085,7 +3091,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 				LayoutPanel();
 			end
 			if frame.rowsDirty then
-				TargetList_RefreshRows();
+				SmallWorld_RefreshRows();
 			end
 			if frame.scanDirty then
 				RefreshScanSecure();
@@ -3098,16 +3104,16 @@ end);
 -- 命令与按键绑定
 ------------------------------------------------------------------------
 
-SLASH_TARGETLIST1 = "/tlist";
-SLASH_TARGETLIST2 = "/tl";
-SlashCmdList["TARGETLIST"] = function(msg)
+SLASH_SMALLWORLD1 = "/smallworld";
+SLASH_SMALLWORLD2 = "/sw";
+SlashCmdList["SMALLWORLD"] = function(msg)
 	msg = strtrim(msg or "");
 	local cmd, rest = msg:match("^(%S*)%s*(.-)$");
 	cmd = strlower(cmd or "");
 	if cmd == "add" and rest ~= "" then
-		TargetList_AddName(rest);
+		SmallWorld_AddName(rest);
 	elseif cmd == "scan" then
-		TargetList_Scan();
+		SmallWorld_Scan();
 	elseif cmd == "debug" then
 		if GetScreenWidth then
 			Msg("ffd100", "屏幕=%dx%d 窗口宽度上限=%d（80%%）", "Screen=%dx%d, max window width=%d (80%%)", GetScreenWidth(), GetScreenHeight and GetScreenHeight() or 0, frame and frame.maxWindowWidth or 0);
@@ -3130,18 +3136,18 @@ SlashCmdList["TARGETLIST"] = function(msg)
 			frame.scanChunksTestMode = true;
 			Msg("ffd100", "测试就绪：现在点窗口里的「在附近」页签——角色喊出“Small World channel test”= 串接通道可用；没喊 = /click 被拦截。测完 /reload 恢复。", "Test ready: click the Nearby tab — if your character yells the test line, /click chaining works; if not, /click is blocked. /reload afterwards to restore.");
 		else
-			Msg("ffd100", "界面未就绪或正在战斗中，脱战后重试 /tlist test。", "UI not ready or in combat — retry /tlist test after combat.");
+			Msg("ffd100", "界面未就绪或正在战斗中，脱战后重试 /sw test。", "UI not ready or in combat — retry /sw test after combat.");
 		end
 	elseif cmd == "bind" and rest ~= "" then
 		local key = strupper(rest);
-		if _G["TargetListScanButton"] and SetBindingClick(key, "TargetListScanButton", "LeftButton") then
+		if _G["SmallWorldScanButton"] and SetBindingClick(key, "SmallWorldScanButton", "LeftButton") then
 			SaveBindings(GetCurrentBindingSet());
 			Msg("7fff7f", "已绑定 %s → 寻访。", "Bound %s to sweep.", key);
 		else
 			Msg("ff2020", "绑定失败：按键名格式如 SHIFT-T、F6。", "Bind failed — key names look like SHIFT-T, F6.");
 		end
 	else
-		TargetList_Toggle();
+		SmallWorld_Toggle();
 	end
 end;
 
@@ -3174,7 +3180,7 @@ if Menu and Menu.ModifyMenu then
 			end
 			rootDescription:CreateDivider();
 			rootDescription:CreateButton(T("添加到江湖录", "Add to Small World"), function()
-				TargetList_AddName(name);
+				SmallWorld_AddName(name);
 			end);
 		end);
 	end

@@ -1,8 +1,0 @@
-<Bindings>
-	<Binding name="TARGETLIST_TOGGLE" header="TARGETLIST">
-		TargetList_Toggle();
-	</Binding>
-	<Binding name="TARGETLIST_SCAN" header="TARGETLIST">
-		TargetList_Scan();
-	</Binding>
-</Bindings>
