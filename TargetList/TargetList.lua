@@ -1138,6 +1138,7 @@ function TargetList_RefreshSubTabs()
 		txt:SetJustifyH("LEFT");
 		txt:SetText(colored and TagColoredText(label, label) or label);
 		txt:SetTextColor(unpack(BROWN));
+		SetListFont(txt); -- 子页签文字也跟随字号设置
 		b:SetFontString(txt);
 		b:SetWidth(txt:GetWidth() + 14);
 		if active then
@@ -1203,15 +1204,18 @@ function TargetList_OpenTagMenu(name, anchor)
 	end
 	local y = 8;
 	local maxW = 110;
+	local menuK = db.fontSize / baseFontSize;
 	local function menuItem(text, hex, onClick)
+		local h = math.max(math.floor(22 * menuK + 0.5), db.fontSize + 10);
 		local item = CreateFrame("Button", nil, tagMenuFrame);
-		item:SetHeight(22);
+		item:SetHeight(h);
 		item:SetPoint("TOPLEFT", tagMenuFrame, "TOPLEFT", 6, -y);
 		local txt = item:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 		txt:SetPoint("LEFT", 8, 0);
 		txt:SetJustifyH("LEFT");
 		txt:SetText(hex and TagColoredText(text, text) or text);
 		txt:SetTextColor(unpack(hex and BROWN or BROWN_FAINT));
+		SetListFont(txt); -- 菜单文字跟随字号设置
 		item:SetFontString(txt);
 		item:SetWidth(txt:GetWidth() + 16);
 		item:EnableMouse(true);
@@ -1220,7 +1224,7 @@ function TargetList_OpenTagMenu(name, anchor)
 		if txt:GetWidth() + 32 > maxW then
 			maxW = txt:GetWidth() + 32;
 		end
-		y = y + 24;
+		y = y + h + 4;
 	end
 	for _, ct in ipairs(GetTagList()) do
 		local tag = ct.name;
