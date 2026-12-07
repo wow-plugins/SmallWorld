@@ -1318,8 +1318,9 @@ local function CreateUI()
 
 	frame = CreateFrame("Frame", "TargetListFrame", UIParent);
 	frame:SetResizable(true);
-	-- 宽度上限放宽到屏幕宽的 80%（高度仍 820）
+	-- 宽度上限放宽到屏幕宽的 80%（高度仍 820）；屏幕宽登录早期可能还没定准，进世界后再校准一次
 	local maxW = math.floor(((GetScreenWidth and GetScreenWidth()) or 1024) * 0.8 + 0.5);
+	frame.maxWindowWidth = maxW;
 	-- 新客户端用 SetResizeBounds 取代了 SetMinResize/SetMaxResize（旧 API 已移除，调用会报 nil）
 	if frame.SetResizeBounds then
 		frame:SetResizeBounds(320, 420, maxW, 820);
@@ -1459,7 +1460,7 @@ local function CreateUI()
 	settingsFontLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -14);
 	RegText(settingsFontLabel, baseFontSize); -- 设置页文字也吃字号设置
 	settingsFontLabel:SetTextColor(unpack(BROWN_DIM));
-	settingsFontLabel:SetText("字号");
+	settingsFontLabel:SetText("缩放");
 	local settingsMinus = CreateStyledButton(settingsPanel, "-", false, 26);
 	settingsMinus:SetPoint("LEFT", settingsFontLabel, "RIGHT", 8, 0);
 	settingsMinus:SetScript("OnClick", function()
@@ -2650,6 +2651,11 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			end
 		end
 	elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+		-- 进世界/换区：屏幕尺寸这时才算得准，重新校准窗口宽度上限
+		if frame and frame.SetResizeBounds and GetScreenWidth then
+			frame.maxWindowWidth = math.floor(GetScreenWidth() * 0.8 + 0.5);
+			frame:SetResizeBounds(320, 420, frame.maxWindowWidth, 820);
+		end
 		-- 换区域/过加载屏 = 旧的"附近"作废（短途跑动靠定期对账兜底，跨区必清）
 		if frame and frame.nearby and next(frame.nearby) ~= nil then
 			wipe(frame.nearby);
@@ -2694,6 +2700,9 @@ SlashCmdList["TARGETLIST"] = function(msg)
 	elseif cmd == "scan" then
 		TargetList_Scan();
 	elseif cmd == "debug" then
+		if GetScreenWidth then
+			print(("|cffffd100[江湖录]|r 屏幕=%dx%d 窗口宽度上限=%d（80%%）"):format(GetScreenWidth(), GetScreenHeight and GetScreenHeight() or 0, frame and frame.maxWindowWidth or 0));
+		end
 		local chunks = (frame and frame.scanChunks) or {};
 		local macro = frame and frame.scanBtn and frame.scanBtn:GetAttribute("macrotext") or "";
 		print(("|cffffd100[江湖录]|r 共 %d 批；扫描按钮的宏：%s"):format(#chunks, macro ~= "" and macro or "（空）"));
