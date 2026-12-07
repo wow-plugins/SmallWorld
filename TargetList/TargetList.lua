@@ -811,7 +811,7 @@ local function SetButtonPrimary(btn, primary)
 end
 
 -- 通用按钮：圆角底板 + 悬停变色；配色存在按钮自己的字段上，之后可用 SetButtonPrimary 切换
-local function CreateStyledButton(parent, text, primary, width, secureName)
+local function CreateStyledButton(parent, text, primary, width, secureName, height)
 	local btn;
 	if secureName then
 		-- 页签这类"用户物理点击跑宏"的按钮用 Insecure 模板（Secure 模板的宏派发
@@ -820,7 +820,7 @@ local function CreateStyledButton(parent, text, primary, width, secureName)
 	else
 		btn = CreateFrame("Button", nil, parent);
 	end
-	btn:SetSize(width, 26);
+	btn:SetSize(width, height or 26);
 
 	local bg = Rounded(btn, "BACKGROUND", BTN_N, 1);
 	bg:SetAllPoints(true);
@@ -899,6 +899,11 @@ function TargetList_RefreshRows()
 		row.tagText:SetTextColor(1, 1, 1, 1);
 		if tagText then
 			row.tagText:SetText(TagColoredText(tagText, "‹" .. tagText .. "›"));
+			row.tagText:SetTextColor(unpack(BROWN));
+		else
+			-- 未挂标签也露出占位：名单里的标签下拉入口要看得见
+			row.tagText:SetText("‹标签›");
+			row.tagText:SetTextColor(unpack(BROWN_FAINT));
 		end
 		SetListFont(row.tagText);
 		-- 点标签文字弹下拉选标签 / 右键直接清除；要盖在选中区之上，否则点不到
@@ -1363,25 +1368,25 @@ local function CreateUI()
 	menuSep:SetWidth(1);
 	menuSep:SetPoint("TOPRIGHT", menuBar, "TOPRIGHT", -1, 0);
 	menuSep:SetPoint("BOTTOMRIGHT", menuBar, "BOTTOMRIGHT", -1, 0);
-	local btnList = CreateStyledButton(menuBar, "名单", true, 32);
-	btnList:SetPoint("TOPLEFT", menuBar, "TOPLEFT", 3, 6);
+	local btnList = CreateStyledButton(menuBar, "名单", true, 32, nil, 32);
+	btnList:SetPoint("TOPLEFT", menuBar, "TOPLEFT", 3, 8);
 	btnList:SetScript("OnClick", function()
 		frame.activePage = "list";
 		TargetList_SwitchPage();
 	end);
 	frame.btnList = btnList;
 	frame.btnListText = btnList.label;
-	local btnSettings = CreateStyledButton(menuBar, "设置", false, 32);
-	btnSettings:SetPoint("TOPLEFT", btnList, "BOTTOMLEFT", 0, 6);
+	local btnSettings = CreateStyledButton(menuBar, "设置", false, 32, nil, 32);
+	btnSettings:SetPoint("TOPLEFT", btnList, "BOTTOMLEFT", 0, 8);
 	btnSettings:SetScript("OnClick", function()
 		frame.activePage = "settings";
 		TargetList_SwitchPage();
 	end);
 	frame.btnSettings = btnSettings;
 	frame.btnSettingsText = btnSettings.label;
-	RegButton(btnList, 32, 26);
+	RegButton(btnList, 32, 32);
 	RegText(btnList.label, baseFontSize);
-	RegButton(btnSettings, 32, 26);
+	RegButton(btnSettings, 32, 32);
 	RegText(btnSettings.label, baseFontSize);
 	frame.menuBar = menuBar;
 	frame.activePage = "list";
@@ -1390,6 +1395,7 @@ local function CreateUI()
 	local settingsPanel = CreateFrame("Frame", nil, frame);
 	settingsPanel:SetSize(frame:GetWidth() - 52, 240);
 	settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", 52, -56);
+	settingsPanel:Hide(); -- 首次加载只显示名单；点左侧「设置」才出现（否则两页内容叠在一起）
 	frame.settingsPanel = settingsPanel;
 
 	-- 设置内容：字号
@@ -1422,25 +1428,26 @@ local function CreateUI()
 	settingsSep:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -46);
 	settingsSep:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
 
-	-- 设置内容：标签管理
+	-- 设置内容：标签管理（参考游戏宏界面：上面列表点选，下面编辑名字/颜色）
 	local tagMgrLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 	tagMgrLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -62);
 	tagMgrLabel:SetTextColor(unpack(BROWN_DIM));
-	tagMgrLabel:SetText("标签管理");
-	local tagAddInput = CreateFrame("EditBox", nil, settingsPanel);
-	tagAddInput:SetSize(120, 22);
-	tagAddInput:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -84);
-	Rounded(tagAddInput, "BACKGROUND", INPUT_TINT, 1):SetAllPoints(true);
-	tagAddInput:SetFontObject(GameFontHighlight);
-	tagAddInput:SetTextColor(0, 0, 0, 1);
-	tagAddInput:SetAutoFocus(false);
-	tagAddInput:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
-	-- 当前选中的标签颜色（hex，给「添加」用）；点色块打开暴雪取色器
-	local tagColor = "ffcc6a";
-	local tagColorBtn = CreateFrame("Button", nil, settingsPanel);
-	tagColorBtn:SetSize(22, 22);
-	tagColorBtn:SetPoint("LEFT", tagAddInput, "RIGHT", 6, 0);
-	local tagColorTex = tagColorBtn:CreateTexture(nil, "OVERLAY");
+	tagMgrLabel:SetText("标签管理（点标签编辑，或新建）");
+	local tagListScroll = CreateFrame("ScrollFrame", nil, settingsPanel, "UIPanelScrollFrameTemplate");
+	tagListScroll:SetHeight(92);
+	tagListScroll:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -84);
+	tagListScroll:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
+	local tagListChild = CreateFrame("Frame", nil, tagListScroll);
+	tagListChild:SetSize(280, 1);
+	tagListScroll:SetScrollChild(tagListChild);
+	frame.tagListChild = tagListChild;
+
+	-- 编辑行：色块（点开暴雪取色器）+ 名字输入框 + 保存 / 新建
+	local tagColor = "ffcc6a"; -- 编辑器当前颜色（hex）
+	local tagEditSwatch = CreateFrame("Button", nil, settingsPanel);
+	tagEditSwatch:SetSize(22, 22);
+	tagEditSwatch:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -184);
+	local tagColorTex = tagEditSwatch:CreateTexture(nil, "OVERLAY");
 	tagColorTex:SetAllPoints(true);
 	local function SetTagColorHex(hex) -- 必须在 tagColorTex 声明之后定义，才能捕获到它
 		tagColor = hex;
@@ -1450,7 +1457,7 @@ local function CreateUI()
 			tonumber("0x" .. hex:sub(5, 6)) / 255, 1);
 	end
 	SetTagColorHex(tagColor);
-	tagColorBtn:SetScript("OnClick", function()
+	tagEditSwatch:SetScript("OnClick", function()
 		if not (ColorPickerFrame and ColorPickerFrame.SetupColorPickerAndShow and ColorPickerFrame.GetColorRGB) then
 			return; -- 该客户端没有取色器就保持当前色
 		end
@@ -1472,64 +1479,137 @@ local function CreateUI()
 			end,
 		});
 	end);
-	local tagAddBtn = CreateStyledButton(settingsPanel, "添加", false, 50);
-	tagAddBtn:SetPoint("LEFT", tagColorBtn, "RIGHT", 6, 0);
-	tagAddBtn:SetScript("OnClick", function()
-		local name = tagAddInput:GetText();
-		if name and name ~= "" and TargetList_AddCustomTag(name, tagColor) then
-			tagAddInput:SetText("");
-			frame.RefreshTagList(); -- 立刻显示新标签
-			TargetList_RefreshRows();
-		end
-	end);
-	frame.tagAddInput = tagAddInput;
+	local tagEditInput = CreateFrame("EditBox", nil, settingsPanel);
+	tagEditInput:SetSize(140, 22);
+	tagEditInput:SetPoint("LEFT", tagEditSwatch, "RIGHT", 8, 0);
+	Rounded(tagEditInput, "BACKGROUND", INPUT_TINT, 1):SetAllPoints(true);
+	tagEditInput:SetFontObject(GameFontHighlight);
+	tagEditInput:SetTextColor(0, 0, 0, 1);
+	tagEditInput:SetAutoFocus(false);
+	tagEditInput:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
+	frame.tagEditInput = tagEditInput;
+	local tagSaveBtn = CreateStyledButton(settingsPanel, "保存", false, 52);
+	tagSaveBtn:SetPoint("LEFT", tagEditInput, "RIGHT", 8, 0);
+	local tagNewBtn = CreateStyledButton(settingsPanel, "新建", false, 52);
+	tagNewBtn:SetPoint("LEFT", tagSaveBtn, "RIGHT", 8, 0);
+	frame.tagSaveBtn = tagSaveBtn;
+	frame.tagNewBtn = tagNewBtn;
 
-	-- 标签列表（设置面板内，滚动显示）
-	local tagListScroll = CreateFrame("ScrollFrame", nil, settingsPanel, "UIPanelScrollFrameTemplate");
-	tagListScroll:SetSize(220, 110);
-	tagListScroll:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -114);
-	local tagListChild = CreateFrame("Frame", nil, tagListScroll);
-	tagListChild:SetSize(190, 1);
-	tagListScroll:SetScrollChild(tagListChild);
-	frame.tagListChild = tagListChild;
-	local function RefreshTagList()
+	-- 列表行：点行选中进编辑器；删除两段确认（同名单：删除 → 确认红，鼠标移开复原）
+	local selectedTag; -- 正在编辑的标签名（nil = 新建）
+	local RefreshTagList;
+	local function SelectTag(name)
+		selectedTag = name;
+		tagEditInput:SetText(name or "");
+		if name then
+			for _, ct in ipairs(db.customTags or {}) do
+				if ct.name == name then
+					SetTagColorHex(ct.hex);
+				end
+			end
+		else
+			SetTagColorHex("ffcc6a");
+		end
+		RefreshTagList();
+	end
+	RefreshTagList = function()
 		for _, o in ipairs({ tagListChild:GetChildren() }) do
 			o:Hide(); o:SetParent(nil);
 		end
 		local y = 0;
-		for i, ct in ipairs(db.customTags or {}) do
-			local row = CreateFrame("Frame", nil, tagListChild);
-			row:SetSize(190, 22);
+		for _, ct in ipairs(db.customTags or {}) do
+			local row = CreateFrame("Button", nil, tagListChild);
+			row:SetSize(280, 22);
 			row:SetPoint("TOPLEFT", tagListChild, "TOPLEFT", 0, -y);
+			if selectedTag == ct.name then
+				Rounded(row, "BACKGROUND", BROWN, 0.18):SetAllPoints(true);
+			end
 			local dot = row:CreateTexture(nil, "OVERLAY");
 			dot:SetSize(10, 10);
-			dot:SetPoint("LEFT", row, "LEFT", 4, 0);
+			dot:SetPoint("LEFT", row, "LEFT", 6, 0);
 			dot:SetColorTexture(
 				tonumber("0x" .. ct.hex:sub(1, 2)) / 255,
 				tonumber("0x" .. ct.hex:sub(3, 4)) / 255,
 				tonumber("0x" .. ct.hex:sub(5, 6)) / 255, 1);
 			local txt = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-			txt:SetPoint("LEFT", dot, "RIGHT", 6, 0);
+			txt:SetPoint("LEFT", dot, "RIGHT", 8, 0);
 			txt:SetText(ct.name);
-			txt:SetTextColor(0, 0, 0, 1);
+			txt:SetTextColor(unpack(BROWN));
+			row:EnableMouse(true);
+			row:RegisterForClicks("LeftButtonUp");
+			row:SetScript("OnClick", function()
+				SelectTag(ct.name);
+			end);
 			local delBtn = CreateFrame("Button", nil, row);
-			delBtn:SetSize(20, 20);
+			delBtn:SetSize(44, 18);
 			delBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0);
-			local delTxt = delBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-			delTxt:SetPoint("CENTER");
-			delTxt:SetText("×");
-			delTxt:SetTextColor(1, 0.4, 0.4);
+			delBtn:SetFrameLevel(row:GetFrameLevel() + 1);
+			delBtn:EnableMouse(true);
+			delBtn:RegisterForClicks("LeftButtonUp");
+			local delText = delBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+			delText:SetPoint("CENTER");
+			delText:SetText("删除");
+			delText:SetTextColor(unpack(BROWN_FAINT));
+			delBtn:SetFontString(delText);
+			local delArm = Rounded(delBtn, "BACKGROUND", BRICK, 0.9);
+			delArm:SetAllPoints(true);
+			delArm:SetAlpha(0);
+			local delArmed = false;
+			delBtn:SetScript("OnEnter", function()
+				delText:SetTextColor(unpack(BRICK));
+			end);
+			delBtn:SetScript("OnLeave", function()
+				delText:SetTextColor(unpack(BROWN_FAINT));
+				if delArmed then
+					delArmed = false;
+					delBtn:SetText("删除");
+					delArm:SetAlpha(0);
+				end
+			end);
 			delBtn:SetScript("OnClick", function()
+				if not delArmed then
+					delArmed = true;
+					delBtn:SetText("确认");
+					delArm:SetAlpha(0.9);
+					return;
+				end
 				TargetList_RemoveCustomTag(ct.name);
-				RefreshTagList();
+				if selectedTag == ct.name then
+					SelectTag(nil);
+				else
+					RefreshTagList();
+				end
 				TargetList_RefreshRows();
 			end);
 			y = y + 24;
 		end
 		tagListChild:SetHeight(math.max(y, 1)); -- 滚动范围跟随内容，否则超出视口的行被裁掉
-	end
+	end;
 	frame.RefreshTagList = RefreshTagList;
 	RefreshTagList();
+
+	-- 保存：编辑中的名字+颜色写回（编辑器空选 = 新建）
+	tagSaveBtn:SetScript("OnClick", function()
+		local newName = tagEditInput:GetText();
+		if not newName or newName == "" then
+			print("|cffffd100[江湖录]|r 请先输入标签名。");
+			return;
+		end
+		if selectedTag then
+			TargetList_UpdateCustomTag(selectedTag, newName, tagColor);
+			selectedTag = newName;
+		else
+			if not TargetList_AddCustomTag(newName, tagColor) then
+				print("|cffffd100[江湖录]|r 已有同名标签。");
+				return;
+			end
+		end
+		RefreshTagList();
+		TargetList_RefreshRows();
+	end);
+	tagNewBtn:SetScript("OnClick", function()
+		SelectTag(nil);
+	end);
 
 	-- 标题下的棕色细分隔线
 	local line = frame:CreateTexture(nil, "OVERLAY");
@@ -2268,6 +2348,27 @@ function TargetList_SetTagColor(tagName, hex)
 			return;
 		end
 	end
+end
+
+-- 改名/改色（改名时同步故人身上的绑定）
+function TargetList_UpdateCustomTag(oldName, newName, hex)
+	for _, ct in ipairs(db.customTags) do
+		if ct.name == oldName then
+			if newName and newName ~= "" and newName ~= oldName then
+				ct.name = newName;
+				for n, t in pairs(db.nameTags) do
+					if t == oldName then
+						db.nameTags[n] = newName;
+					end
+				end
+			end
+			if hex then
+				ct.hex = hex;
+			end
+			return true;
+		end
+	end
+	return false;
 end
 
 -- 给故人设置标签
