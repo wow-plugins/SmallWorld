@@ -1684,8 +1684,14 @@ local function CreateUI()
 	frame.tagPageText = tagPageText;
 
 	-- 重逢音效：从客户端 SOUNDKIT 的提示类音效里选（点选择器弹列表，点条目即选中并试听）
+	-- 分隔线：跟标签管理区隔开（锚在编辑行色块下方，编辑行挪它也跟着挪）
+	local soundSep = settingsPanel:CreateTexture(nil, "OVERLAY");
+	soundSep:SetColorTexture(LIGHTBROWN[1], LIGHTBROWN[2], LIGHTBROWN[3], 0.45);
+	soundSep:SetHeight(1);
+	soundSep:SetPoint("TOPLEFT", tagEditSwatch, "BOTTOMLEFT", 0, -6);
+	soundSep:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
 	local soundLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	soundLabel:SetPoint("TOPLEFT", tagEditSwatch, "BOTTOMLEFT", 0, -10);
+	soundLabel:SetPoint("TOPLEFT", tagEditSwatch, "BOTTOMLEFT", 0, -14);
 	soundLabel:SetTextColor(unpack(BROWN_DIM));
 	soundLabel:SetText("重逢音效");
 	RegText(soundLabel, baseFontSize);
