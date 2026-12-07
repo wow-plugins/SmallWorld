@@ -759,7 +759,8 @@ local function DelWidth()
 end
 
 local function LabelWidth(rowW)
-	return rowW - LabelX() - DelWidth() * 2 - 26;
+	-- 右侧三个固定槽位：标签 / 备注 / 删除，标签列也要留足，字号再大都不互相叠
+	return rowW - LabelX() - DelWidth() * 3 - 30;
 end
 
 -- 名单里的文字沿用 GameFontHighlight 的字体和描边，只换成设置的字号
@@ -894,29 +895,31 @@ function TargetList_RefreshRows()
 		SetListFont(label);
 		row.label = label;
 		local tagText = db.nameTags and db.nameTags[name];
+		-- 标签固定占右侧第三格（备注左边），右对齐：字号再大也不会叠到备注/删除上
 		row.tagText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-		row.tagText:SetPoint("LEFT", label, "RIGHT", 6, 0);
-		row.tagText:SetTextColor(1, 1, 1, 1);
+		row.tagText:SetPoint("RIGHT", row, "RIGHT", -(DelWidth() * 2 + 20), 0);
+		row.tagText:SetJustifyH("RIGHT");
 		if tagText then
-			row.tagText:SetText(TagColoredText(tagText, "‹" .. tagText .. "›"));
+			row.tagText:SetText(TagColoredText(tagText, "【" .. tagText .. "】"));
 			row.tagText:SetTextColor(unpack(BROWN));
 		else
-			-- 未挂标签也露出占位：名单里的标签下拉入口要看得见
-			row.tagText:SetText("‹标签›");
+			-- 未挂标签也露出占位：名单里的标签下拉入口要看得见（【】游戏字体能渲染，‹›是方块）
+			row.tagText:SetText("【标签】");
 			row.tagText:SetTextColor(unpack(BROWN_FAINT));
 		end
 		SetListFont(row.tagText);
 		-- 点标签文字弹下拉选标签 / 右键直接清除；要盖在选中区之上，否则点不到
 		row.tagBtn = CreateFrame("Button", nil, row);
-		row.tagBtn:SetSize(math.max(row.tagText:GetWidth() + 10, 16), rowH - 6);
-		row.tagBtn:SetPoint("LEFT", label, "RIGHT", 2, 0);
+		row.tagBtn:SetSize(math.max(row.tagText:GetWidth() + 12, 40), rowH - 6);
+		row.tagBtn:SetPoint("RIGHT", row, "RIGHT", -(DelWidth() * 2 + 16), 0);
 		row.tagBtn:SetFrameLevel(row:GetFrameLevel() + 2);
 		row.tagBtn:EnableMouse(true);
 		row.tagBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp");
 		row.tagBtn:SetScript("OnClick", function(b, button)
 			if button == "RightButton" then
 				TargetList_SetRowTagNamed(name, nil);
-				row.tagText:SetText("");
+				row.tagText:SetText("【标签】");
+				row.tagText:SetTextColor(unpack(BROWN_FAINT));
 				TargetList_RefreshSubTabs();
 			else
 				TargetList_OpenTagMenu(name, b);
@@ -1051,6 +1054,9 @@ function TargetList_RefreshRows()
 	end
 
 	TargetList_RefreshSubTabs();
+	if frame.RefreshTagList then
+		frame.RefreshTagList(); -- 行重建时同步设置页的标签列表（选中态/名字可能变了）
+	end
 	TargetList_ApplyFilter();
 end
 
@@ -1368,25 +1374,25 @@ local function CreateUI()
 	menuSep:SetWidth(1);
 	menuSep:SetPoint("TOPRIGHT", menuBar, "TOPRIGHT", -1, 0);
 	menuSep:SetPoint("BOTTOMRIGHT", menuBar, "BOTTOMRIGHT", -1, 0);
-	local btnList = CreateStyledButton(menuBar, "名单", true, 32, nil, 32);
-	btnList:SetPoint("TOPLEFT", menuBar, "TOPLEFT", 3, 8);
+	local btnList = CreateStyledButton(menuBar, "名单", true, 46, nil, 34);
+	btnList:SetPoint("TOPLEFT", menuBar, "TOPLEFT", 5, 12);
 	btnList:SetScript("OnClick", function()
 		frame.activePage = "list";
 		TargetList_SwitchPage();
 	end);
 	frame.btnList = btnList;
 	frame.btnListText = btnList.label;
-	local btnSettings = CreateStyledButton(menuBar, "设置", false, 32, nil, 32);
-	btnSettings:SetPoint("TOPLEFT", btnList, "BOTTOMLEFT", 0, 8);
+	local btnSettings = CreateStyledButton(menuBar, "设置", false, 46, nil, 34);
+	btnSettings:SetPoint("TOPLEFT", btnList, "BOTTOMLEFT", 0, 12);
 	btnSettings:SetScript("OnClick", function()
 		frame.activePage = "settings";
 		TargetList_SwitchPage();
 	end);
 	frame.btnSettings = btnSettings;
 	frame.btnSettingsText = btnSettings.label;
-	RegButton(btnList, 32, 32);
+	RegButton(btnList, 46, 34);
 	RegText(btnList.label, baseFontSize);
-	RegButton(btnSettings, 32, 32);
+	RegButton(btnSettings, 46, 34);
 	RegText(btnSettings.label, baseFontSize);
 	frame.menuBar = menuBar;
 	frame.activePage = "list";
@@ -1401,6 +1407,7 @@ local function CreateUI()
 	-- 设置内容：字号
 	local settingsFontLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 	settingsFontLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -14);
+	RegText(settingsFontLabel, baseFontSize); -- 设置页文字也吃字号设置
 	settingsFontLabel:SetTextColor(unpack(BROWN_DIM));
 	settingsFontLabel:SetText("字号");
 	local settingsMinus = CreateStyledButton(settingsPanel, "-", false, 26);
@@ -1433,6 +1440,7 @@ local function CreateUI()
 	tagMgrLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -62);
 	tagMgrLabel:SetTextColor(unpack(BROWN_DIM));
 	tagMgrLabel:SetText("标签管理（点标签编辑，或新建）");
+	RegText(tagMgrLabel, baseFontSize);
 	local tagListScroll = CreateFrame("ScrollFrame", nil, settingsPanel, "UIPanelScrollFrameTemplate");
 	tagListScroll:SetHeight(92);
 	tagListScroll:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -84);
@@ -1487,11 +1495,16 @@ local function CreateUI()
 	tagEditInput:SetTextColor(0, 0, 0, 1);
 	tagEditInput:SetAutoFocus(false);
 	tagEditInput:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
+	RegText(tagEditInput, baseFontSize);
 	frame.tagEditInput = tagEditInput;
 	local tagSaveBtn = CreateStyledButton(settingsPanel, "保存", false, 52);
 	tagSaveBtn:SetPoint("LEFT", tagEditInput, "RIGHT", 8, 0);
 	local tagNewBtn = CreateStyledButton(settingsPanel, "新建", false, 52);
 	tagNewBtn:SetPoint("LEFT", tagSaveBtn, "RIGHT", 8, 0);
+	RegButton(tagSaveBtn, 52, 26);
+	RegText(tagSaveBtn.label, baseFontSize);
+	RegButton(tagNewBtn, 52, 26);
+	RegText(tagNewBtn.label, baseFontSize);
 	frame.tagSaveBtn = tagSaveBtn;
 	frame.tagNewBtn = tagNewBtn;
 
@@ -1535,6 +1548,7 @@ local function CreateUI()
 			txt:SetPoint("LEFT", dot, "RIGHT", 8, 0);
 			txt:SetText(ct.name);
 			txt:SetTextColor(unpack(BROWN));
+			SetListFont(txt); -- 标签列表跟随字号设置
 			row:EnableMouse(true);
 			row:RegisterForClicks("LeftButtonUp");
 			row:SetScript("OnClick", function()
@@ -1550,6 +1564,7 @@ local function CreateUI()
 			delText:SetPoint("CENTER");
 			delText:SetText("删除");
 			delText:SetTextColor(unpack(BROWN_FAINT));
+			SetListFont(delText);
 			delBtn:SetFontString(delText);
 			local delArm = Rounded(delBtn, "BACKGROUND", BRICK, 0.9);
 			delArm:SetAllPoints(true);
@@ -2139,13 +2154,13 @@ LayoutPanel = function()
 	local w = frame:GetWidth();
 
 	-- 内容列起点：给左侧菜单栏让出一条竖带
-	local contentX = pad + math.floor(38 * k + 0.5);
+	local contentX = pad + math.floor(56 * k + 0.5);
 
 	-- 左侧菜单栏：标题行以下贴左缘整列
 	frame.menuBar:ClearAllPoints();
 	frame.menuBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -(topH + 2));
 	frame.menuBar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, bottomPad);
-	frame.menuBar:SetWidth(math.floor(38 * k + 0.5));
+	frame.menuBar:SetWidth(math.floor(56 * k + 0.5));
 
 	-- 标题区：标题独占左侧，右上角只有 ×
 	frame.title:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -pad);
@@ -2161,13 +2176,9 @@ LayoutPanel = function()
 	frame.add:SetPoint("LEFT", frame.inputWrap, "RIGHT", gap, 0);
 	frame.addCur:SetPoint("LEFT", frame.add, "RIGHT", gap, 0);
 
-	-- 页签行：左侧页签，右侧人数
+	-- 页签行：左侧页签
 	frame.tabFound:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -(tabsY));
 	frame.tabAll:SetPoint("LEFT", frame.tabFound, "RIGHT", gap, 0);
-	frame.countText:ClearAllPoints();
-	-- 人数挂在页签行右端（右缘内收一点），不占底部栏
-	frame.countText:SetPoint("RIGHT", frame, "RIGHT", -(pad + math.floor(8 * k + 0.5)), -(tabsY + math.floor(13 * k + 0.5)));
-	frame.countText:SetWidth(math.floor(90 * k + 0.5));
 
 	-- 标签子页签行：锚在页签行下；显示时名单区整体下移一行
 	local subH = 0;
@@ -2191,13 +2202,16 @@ LayoutPanel = function()
 		frame.settingsPanel:SetWidth(math.max(w - contentX - pad, 100));
 	end
 
-	-- 底部固定区：收起在右。注意底边锚点的 y 正数才是向上（窗口内），
+	-- 底部固定区：收起在右、人数挂在它左侧。注意底边锚点的 y 正数才是向上（窗口内），
 	-- 负数会跑到羊皮纸外面；建在别处的元素重锚前必须先清旧锚，否则成环被拒
 	frame.collapse:ClearAllPoints();
 	frame.collapse:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -pad, bottomPad);
+	frame.countText:ClearAllPoints();
+	frame.countText:SetPoint("RIGHT", frame.collapse, "LEFT", -gap, 0);
+	frame.countText:SetWidth(math.floor(90 * k + 0.5));
 
 	-- 名单行宽随窗口和字号
-	local rowW = math.max(w - 2 * pad - math.floor(38 * k + 0.5), 120);
+	local rowW = math.max(w - 2 * pad - math.floor(56 * k + 0.5), 120);
 	frame.rowsChild:SetWidth(rowW);
 	for _, row in ipairs(rows) do
 		row:SetWidth(rowW);
