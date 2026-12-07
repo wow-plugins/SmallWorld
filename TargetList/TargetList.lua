@@ -1690,22 +1690,28 @@ local function CreateUI()
 	soundSep:SetHeight(1);
 	soundSep:SetPoint("TOPLEFT", tagEditSwatch, "BOTTOMLEFT", 0, -6);
 	soundSep:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
+	-- 音效行容器：文字/选择器/试听都以这一行的垂直中线对齐（行高随字号缩放）
+	local soundRow = CreateFrame("Frame", nil, settingsPanel);
+	soundRow:SetPoint("TOPLEFT", tagEditSwatch, "BOTTOMLEFT", 0, -14);
+	soundRow:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
+	soundRow:SetHeight(24);
+	RegButton(soundRow, 1, 24); -- 高度随字号；宽度被 RIGHT 锚点接管，SetSize 的宽度不生效
 	local soundLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	soundLabel:SetPoint("TOPLEFT", tagEditSwatch, "BOTTOMLEFT", 0, -14);
+	soundLabel:SetPoint("LEFT", soundRow, "LEFT", 0, 0);
 	soundLabel:SetTextColor(unpack(BROWN_DIM));
 	soundLabel:SetText("重逢音效");
 	RegText(soundLabel, baseFontSize);
-	-- 试听贴面板右缘、选择器吃掉中间全部剩余宽度：长名字（如 ALARM_CLOCK_WARNING）不外溢
+	-- 试听贴行右缘、选择器吃掉中间全部剩余宽度：长名字（如 ALARM_CLOCK_WARNING）不外溢
 	local soundAudBtn = CreateStyledButton(settingsPanel, "试听", false, 44, nil, 22);
-	soundAudBtn:SetPoint("TOP", soundLabel, "TOP", 0, -2);
-	soundAudBtn:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
-	RegButton(soundAudBtn, 44, 22);
+	soundAudBtn:SetPoint("RIGHT", soundRow, "RIGHT", 0, 0);
+	soundAudBtn:SetPoint("TOP", soundRow, "TOP", 0, 0);
+	soundAudBtn:SetPoint("BOTTOM", soundRow, "BOTTOM", 0, 0);
 	RegText(soundAudBtn.label, baseFontSize);
 	local soundSelBtn = CreateStyledButton(settingsPanel, db.soundKey or "RAID_WARNING", false, 150, nil, 22);
 	soundSelBtn:SetPoint("LEFT", soundLabel, "RIGHT", 8, 0);
-	soundSelBtn:SetPoint("TOP", soundLabel, "TOP", 0, -2);
 	soundSelBtn:SetPoint("RIGHT", soundAudBtn, "LEFT", -8, 0);
-	RegButton(soundSelBtn, 150, 22); -- 高度随字号缩放，跟试听同高（宽度被左右锚点接管，SetWidth 不生效）
+	soundSelBtn:SetPoint("TOP", soundRow, "TOP", 0, 0);
+	soundSelBtn:SetPoint("BOTTOM", soundRow, "BOTTOM", 0, 0);
 	RegText(soundSelBtn.label, baseFontSize);
 	soundSelBtn:SetScript("OnClick", function()
 		TargetList_OpenSoundMenu(soundSelBtn, function(key)
