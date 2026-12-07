@@ -565,6 +565,9 @@ local function FinishScan()
 	end
 	frame.batchActive = false;
 	local hits = frame.batchHits or {};
+	for _, name in ipairs(hits) do
+		TargetList_NoteNearby(name); -- 寻访命中 = 刚刚点中过目标，必然在附近（本客户端宏切换目标不触发目标事件，必须显式入列）
+	end
 	if #hits > 0 then
 		frame.filter = "found"; -- 有命中：切到"在附近"实时视图
 		AlertBanner(hits[#hits]);
@@ -681,36 +684,41 @@ end
 -- 单位在名录里就计入 frame.nearby（进入/离开成对事件维护的实时集合）。
 -- 提示策略：0→1 响号角；之后新面孔只弹横幅；点名重逢 60 秒冷却
 local nearbySeen = {};
-function TargetList_NoteNearby(name, how, token)
+-- 姓名板证据（含寻访命中）：进"在附近"实时集合；新面孔弹横幅（首人带号角）
+function TargetList_NoteNearby(name, token)
 	if frame and frame.batchActive then
 		AddHit(name); -- 去重后计入本批
 	end
-	if not frame then
+	if not frame or not frame.nearby then
 		return;
 	end
 	if token then
 		frame.plateNames[token] = name;
 	end
 	local upper = strupper(name);
-	local newly = frame.nearby[upper] == nil;
+	if frame.nearby[upper] ~= nil then
+		return;
+	end
 	local wasEmpty = next(frame.nearby) == nil;
-	if newly then
-		frame.nearby[upper] = name;
-		AlertBanner(name, not wasEmpty);
-		if how ~= "target" then
-			print(("|cffff2020[江湖录]|r 相逢 |cffff6060%s|r 出现在附近！"):format(name));
-		end
-		TargetList_UpdatePill();
-		if frame:IsShown() and frame.filter == "found" then
-			TargetList_ApplyFilter();
-		end
-	elseif how == "target" then
-		-- 已经在附近的人被点名：60 秒冷却内不重复打扰（只弹横幅，不刷聊天）
-		local now = GetTime and GetTime() or 0;
-		if not nearbySeen[upper] or (now - nearbySeen[upper]) >= 60 then
-			nearbySeen[upper] = now;
-			AlertBanner(name);
-		end
+	frame.nearby[upper] = name;
+	AlertBanner(name, not wasEmpty);
+	print(("|cffff2020[江湖录]|r 相逢 |cffff6060%s|r 出现在附近！"):format(name));
+	TargetList_UpdatePill();
+	if frame:IsShown() and frame.filter == "found" then
+		TargetList_ApplyFilter();
+	end
+end
+
+-- 悬停/点名：只作"相逢"提示（60 秒冷却），不改变在附近名单——进出只认姓名板证据
+function TargetList_Greet(name)
+	if not frame or not frame.nearby or frame.nearby[strupper(name)] == nil then
+		return;
+	end
+	local upper = strupper(name);
+	local now = GetTime and GetTime() or 0;
+	if not nearbySeen[upper] or (now - nearbySeen[upper]) >= 60 then
+		nearbySeen[upper] = now;
+		AlertBanner(name);
 	end
 end
 
@@ -893,30 +901,21 @@ function TargetList_RefreshRows()
 			row.tagText:SetText(TagColoredText(tagText, "‹" .. tagText .. "›"));
 		end
 		SetListFont(row.tagText);
-		-- 左键点标签文字切换 / 右键清除
+		-- 点标签文字弹下拉选标签 / 右键直接清除；要盖在选中区之上，否则点不到
 		row.tagBtn = CreateFrame("Button", nil, row);
-		row.tagBtn:SetSize(14, 14);
-		row.tagBtn:SetPoint("LEFT", label, "RIGHT", 4, 0);
+		row.tagBtn:SetSize(math.max(row.tagText:GetWidth() + 10, 16), rowH - 6);
+		row.tagBtn:SetPoint("LEFT", label, "RIGHT", 2, 0);
+		row.tagBtn:SetFrameLevel(row:GetFrameLevel() + 2);
 		row.tagBtn:EnableMouse(true);
+		row.tagBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp");
 		row.tagBtn:SetScript("OnClick", function(b, button)
 			if button == "RightButton" then
 				TargetList_SetRowTagNamed(name, nil);
 				row.tagText:SetText("");
+				TargetList_RefreshSubTabs();
 			else
-				local tags = GetTagList();
-				if #tags == 0 then return end
-				local cur = db.nameTags and db.nameTags[name];
-				local nextIdx = 1;
-				for i, ct in ipairs(tags) do
-					if ct.name == cur then
-						nextIdx = i % #tags + 1;
-						break;
-					end
-				end
-				TargetList_SetRowTagNamed(name, tags[nextIdx].name);
-				row.tagText:SetText(TagColoredText(tags[nextIdx].name, "‹" .. tags[nextIdx].name .. "›"));
+				TargetList_OpenTagMenu(name, b);
 			end
-			TargetList_RefreshSubTabs();
 		end);
 		label:SetTextColor(unpack(BROWN));
 		label:SetText(name);
@@ -1131,6 +1130,79 @@ function TargetList_RefreshSubTabs()
 	end
 end
 
+-- 行标签下拉菜单：列出全部自定义标签 + 清除；点外面/ESC 关闭
+local tagMenuFrame, tagMenuShade;
+function TargetList_OpenTagMenu(name, anchor)
+	if not tagMenuFrame then
+		tagMenuShade = CreateFrame("Button", "TargetListTagMenuShade", UIParent);
+		tagMenuShade:SetFrameStrata("TOOLTIP");
+		tagMenuShade:SetFrameLevel(900);
+		tagMenuShade:EnableMouse(true);
+		tagMenuShade:RegisterForClicks("AnyDown");
+		tagMenuShade:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0);
+		tagMenuShade:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0, 0);
+		tagMenuShade:SetScript("OnClick", function()
+			tagMenuFrame:Hide();
+		end);
+		tagMenuFrame = CreateFrame("Frame", "TargetListTagMenu", UIParent);
+		tagMenuFrame:SetFrameStrata("TOOLTIP");
+		tagMenuFrame:SetFrameLevel(910);
+		Rounded(tagMenuFrame, "BACKGROUND", {0.060, 0.055, 0.070}, 0.92):SetAllPoints(true);
+		RoundedBorder(tagMenuFrame, "OVERLAY", {0.850, 0.680, 0.330}, 0.90):SetAllPoints(true);
+		if UISpecialFrames then
+			UISpecialFrames[#UISpecialFrames + 1] = "TargetListTagMenu";
+		end
+		tagMenuFrame:HookScript("OnHide", function()
+			tagMenuShade:Hide();
+		end);
+	end
+	-- 重建条目：每个自定义标签一项（标签色文字）+ 清除项
+	for _, o in ipairs({ tagMenuFrame:GetChildren() }) do
+		o:Hide();
+		o:SetParent(nil);
+	end
+	local y = 8;
+	local maxW = 110;
+	local function menuItem(text, hex, onClick)
+		local item = CreateFrame("Button", nil, tagMenuFrame);
+		item:SetHeight(22);
+		item:SetPoint("TOPLEFT", tagMenuFrame, "TOPLEFT", 6, -y);
+		local txt = item:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		txt:SetPoint("LEFT", 8, 0);
+		txt:SetJustifyH("LEFT");
+		txt:SetText(hex and TagColoredText(text, text) or text);
+		txt:SetTextColor(unpack(hex and BROWN or BROWN_FAINT));
+		item:SetFontString(txt);
+		item:SetWidth(txt:GetWidth() + 16);
+		item:EnableMouse(true);
+		item:RegisterForClicks("LeftButtonUp");
+		item:SetScript("OnClick", onClick);
+		if txt:GetWidth() + 32 > maxW then
+			maxW = txt:GetWidth() + 32;
+		end
+		y = y + 24;
+	end
+	for _, ct in ipairs(GetTagList()) do
+		local tag = ct.name;
+		menuItem(tag, true, function()
+			TargetList_SetRowTagNamed(name, tag);
+			TargetList_RefreshRows();
+			tagMenuFrame:Hide();
+		end);
+	end
+	menuItem("清除标签", false, function()
+		TargetList_SetRowTagNamed(name, nil);
+		TargetList_RefreshRows();
+		tagMenuFrame:Hide();
+	end);
+	tagMenuFrame:SetWidth(maxW);
+	tagMenuFrame:SetHeight(y + 6);
+	tagMenuFrame:ClearAllPoints();
+	tagMenuFrame:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", -2, -4);
+	tagMenuShade:Show();
+	tagMenuFrame:Show();
+end
+
 -- 按当前视图摆放名单行：全部，或只留"在附近"的人。
 -- 只动行容器（普通框架）的显示和位置，战斗中也能切换
 function TargetList_ApplyFilter()
@@ -1282,52 +1354,47 @@ local function CreateUI()
 	RegText(collapse.label, baseFontSize);
 	frame.collapse = collapse;
 
-	-- 左侧菜单栏：名单 / 设置
+	-- 左侧菜单栏：名单 / 设置（竖排样式按钮，右缘一条细分隔线）
 	local menuBar = CreateFrame("Frame", nil, frame);
 	menuBar:SetSize(36, 200);
 	menuBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -50);
-	local btnList = CreateFrame("Button", nil, menuBar);
-	btnList:SetSize(32, 28);
-	btnList:SetPoint("TOPLEFT", menuBar, "TOPLEFT", 2, 4);
-	local btnListText = btnList:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	btnListText:SetPoint("CENTER");
-	btnListText:SetText("名单");
-	btnListText:SetTextColor(unpack(BROWN));
+	local menuSep = menuBar:CreateTexture(nil, "OVERLAY");
+	menuSep:SetColorTexture(LIGHTBROWN[1], LIGHTBROWN[2], LIGHTBROWN[3], 0.45);
+	menuSep:SetWidth(1);
+	menuSep:SetPoint("TOPRIGHT", menuBar, "TOPRIGHT", -1, 0);
+	menuSep:SetPoint("BOTTOMRIGHT", menuBar, "BOTTOMRIGHT", -1, 0);
+	local btnList = CreateStyledButton(menuBar, "名单", true, 32);
+	btnList:SetPoint("TOPLEFT", menuBar, "TOPLEFT", 3, 6);
 	btnList:SetScript("OnClick", function()
 		frame.activePage = "list";
 		TargetList_SwitchPage();
 	end);
 	frame.btnList = btnList;
-	frame.btnListText = btnListText;
-	local btnSettings = CreateFrame("Button", nil, menuBar);
-	btnSettings:SetSize(32, 28);
-	btnSettings:SetPoint("TOPLEFT", btnList, "BOTTOMLEFT", 0, 4);
-	local btnSettingsText = btnSettings:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	btnSettingsText:SetPoint("CENTER");
-	btnSettingsText:SetText("设置");
-	btnSettingsText:SetTextColor(unpack(BROWN));
+	frame.btnListText = btnList.label;
+	local btnSettings = CreateStyledButton(menuBar, "设置", false, 32);
+	btnSettings:SetPoint("TOPLEFT", btnList, "BOTTOMLEFT", 0, 6);
 	btnSettings:SetScript("OnClick", function()
 		frame.activePage = "settings";
 		TargetList_SwitchPage();
 	end);
 	frame.btnSettings = btnSettings;
-	frame.btnSettingsText = btnSettingsText;
-	RegButton(btnList, 32, 28);
-	RegText(btnListText, baseFontSize);
-	RegButton(btnSettings, 32, 28);
-	RegText(btnSettingsText, baseFontSize);
+	frame.btnSettingsText = btnSettings.label;
+	RegButton(btnList, 32, 26);
+	RegText(btnList.label, baseFontSize);
+	RegButton(btnSettings, 32, 26);
+	RegText(btnSettings.label, baseFontSize);
 	frame.menuBar = menuBar;
 	frame.activePage = "list";
 
-	-- 设置面板：字号 + 标签管理（在名单内容区上方，互斥显示）
+	-- 设置面板：字号区 + 标签管理区（中间分隔线，互斥显示于名单内容）
 	local settingsPanel = CreateFrame("Frame", nil, frame);
-	settingsPanel:SetSize(frame:GetWidth() - 52, 200);
+	settingsPanel:SetSize(frame:GetWidth() - 52, 240);
 	settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", 52, -56);
 	frame.settingsPanel = settingsPanel;
 
 	-- 设置内容：字号
 	local settingsFontLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	settingsFontLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -10);
+	settingsFontLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -14);
 	settingsFontLabel:SetTextColor(unpack(BROWN_DIM));
 	settingsFontLabel:SetText("字号");
 	local settingsMinus = CreateStyledButton(settingsPanel, "-", false, 26);
@@ -1348,14 +1415,21 @@ local function CreateUI()
 	RegButton(settingsPlus, 26, 26);
 	RegText(settingsPlus.label, baseFontSize);
 
+	-- 分隔线：字号区和标签管理区之间
+	local settingsSep = settingsPanel:CreateTexture(nil, "OVERLAY");
+	settingsSep:SetColorTexture(LIGHTBROWN[1], LIGHTBROWN[2], LIGHTBROWN[3], 0.45);
+	settingsSep:SetHeight(1);
+	settingsSep:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -46);
+	settingsSep:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
+
 	-- 设置内容：标签管理
 	local tagMgrLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	tagMgrLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -40);
+	tagMgrLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -62);
 	tagMgrLabel:SetTextColor(unpack(BROWN_DIM));
 	tagMgrLabel:SetText("标签管理");
 	local tagAddInput = CreateFrame("EditBox", nil, settingsPanel);
 	tagAddInput:SetSize(120, 22);
-	tagAddInput:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -60);
+	tagAddInput:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -84);
 	Rounded(tagAddInput, "BACKGROUND", INPUT_TINT, 1):SetAllPoints(true);
 	tagAddInput:SetFontObject(GameFontHighlight);
 	tagAddInput:SetTextColor(0, 0, 0, 1);
@@ -1404,6 +1478,7 @@ local function CreateUI()
 		local name = tagAddInput:GetText();
 		if name and name ~= "" and TargetList_AddCustomTag(name, tagColor) then
 			tagAddInput:SetText("");
+			frame.RefreshTagList(); -- 立刻显示新标签
 			TargetList_RefreshRows();
 		end
 	end);
@@ -1411,8 +1486,8 @@ local function CreateUI()
 
 	-- 标签列表（设置面板内，滚动显示）
 	local tagListScroll = CreateFrame("ScrollFrame", nil, settingsPanel, "UIPanelScrollFrameTemplate");
-	tagListScroll:SetSize(200, 80);
-	tagListScroll:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -88);
+	tagListScroll:SetSize(220, 110);
+	tagListScroll:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -114);
 	local tagListChild = CreateFrame("Frame", nil, tagListScroll);
 	tagListChild:SetSize(190, 1);
 	tagListScroll:SetScrollChild(tagListChild);
@@ -1451,6 +1526,7 @@ local function CreateUI()
 			end);
 			y = y + 24;
 		end
+		tagListChild:SetHeight(math.max(y, 1)); -- 滚动范围跟随内容，否则超出视口的行被裁掉
 	end
 	frame.RefreshTagList = RefreshTagList;
 	RefreshTagList();
@@ -2217,9 +2293,9 @@ function TargetList_SwitchPage()
 	-- 设置面板
 	if frame.settingsPanel then frame.settingsPanel:SetShown(isSettings); end
 	if frame.tagListChild then frame.tagListChild:SetShown(isSettings); end
-	-- 菜单按钮高亮
-	frame.btnListText:SetTextColor(unpack(not isSettings and BROWN or BROWN_FAINT));
-	frame.btnSettingsText:SetTextColor(unpack(isSettings and BROWN or BROWN_FAINT));
+	-- 菜单按钮选中态（样式按钮：选中用主色底，未选中用普通底）
+	SetButtonPrimary(frame.btnList, not isSettings);
+	SetButtonPrimary(frame.btnSettings, isSettings);
 	TargetList_RefreshSubTabs();
 	LayoutPanel();
 end
@@ -2303,29 +2379,32 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			print("|cffff2020[江湖录]|r 界面初始化出错：" .. err);
 		end
 	elseif event == "PLAYER_TARGET_CHANGED" then
+		-- 点名只作"相逢"提示；在附近名单的进出只认姓名板证据
 		if db then
 			local name = GetTargetName();
-			if name and IsOnList(name) then
-				TargetList_NoteNearby(name, "target");
+			if name then
+				TargetList_Greet(name);
 			end
 		end
-	elseif event == "NAME_PLATE_UNIT_ADDED" or event == "UPDATE_MOUSEOVER_UNIT" then
-		-- 参考 ForeverGuide 稀有怪检测：姓名板出现/鼠标悬停时客户端直接递上单位令牌
-		if db and frame then
-			local unit = (event == "UPDATE_MOUSEOVER_UNIT") and "mouseover" or arg1;
-			if unit then
-				local first, second = UnitName(unit);
-				local name = MatchListedName(first, second);
-				if name then
-					local prev = frame.plateNames[arg1];
-					if prev and strupper(prev) ~= strupper(name) then
-						frame.nearby[strupper(prev)] = nil; -- 令牌被新单位复用：旧名字离场
-					end
-					if event == "NAME_PLATE_UNIT_ADDED" and arg1 then
-						frame.plateNames[arg1] = name; -- 记录令牌 -> 名字，REMOVED 时减员
-					end
-					TargetList_NoteNearby(name);
+	elseif event == "NAME_PLATE_UNIT_ADDED" then
+		-- 进入：查名单 → 记"令牌 -> 名字"映射 → 进"在附近"
+		if db and frame and frame.plateNames and arg1 then
+			local name = MatchListedName(UnitName(arg1));
+			if name then
+				local prev = frame.plateNames[arg1];
+				if prev and strupper(prev) ~= strupper(name) then
+					frame.nearby[strupper(prev)] = nil; -- 令牌被新单位复用：旧名字离场
 				end
+				frame.plateNames[arg1] = name;
+				TargetList_NoteNearby(name, arg1);
+			end
+		end
+	elseif event == "UPDATE_MOUSEOVER_UNIT" then
+		-- 悬停同点名：只提示，不进名单
+		if db and frame then
+			local name = MatchListedName(UnitName("mouseover"));
+			if name then
+				TargetList_Greet(name);
 			end
 		end
 	elseif event == "NAME_PLATE_UNIT_REMOVED" then
