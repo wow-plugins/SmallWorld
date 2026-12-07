@@ -919,6 +919,7 @@ function TargetList_RefreshRows()
 		label:SetPoint("LEFT", row, "LEFT", LabelX(), 0);
 		label:SetWidth(LabelWidth(rowW));
 		label:SetJustifyH("LEFT");
+		label:SetWordWrap(false); -- 名字超宽直接截断，不换行挤进下一行
 		label:SetTextColor(unpack(BROWN));
 		SetListFont(label);
 		row.label = label;
