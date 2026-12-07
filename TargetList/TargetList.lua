@@ -751,8 +751,11 @@ function TargetList_NoteNearby(name, token)
 	end
 	local wasEmpty = next(frame.nearby) == nil;
 	frame.nearby[upper] = name;
-	AlertBanner(name, not wasEmpty);
-	print(("|cffff2020[江湖录]|r 相逢 |cffff6060%s|r 出现在附近！"):format(name));
+	-- 提示策略：只在 0→1 时号角+横幅+聊天行；之后的新面孔完全静默（列表/胶囊/子页签照常更新）
+	if wasEmpty then
+		AlertBanner(name);
+		print(("|cffff2020[江湖录]|r 相逢 |cffff6060%s|r 出现在附近！"):format(name));
+	end
 	TargetList_UpdatePill();
 	TargetList_RefreshSubTabs(); -- 在附近集合变了，子页签跟着当前视图重算
 	if frame:IsShown() and frame.filter == "found" then
@@ -767,10 +770,10 @@ function TargetList_Greet(name)
 	end
 	local upper = strupper(name);
 	local now = GetTime and GetTime() or 0;
-	if not nearbySeen[upper] or (now - nearbySeen[upper]) >= 60 then
-		nearbySeen[upper] = now;
-		AlertBanner(name);
-	end
+		if not nearbySeen[upper] or (now - nearbySeen[upper]) >= 60 then
+			nearbySeen[upper] = now;
+			AlertBanner(name, true); -- 悬停检查只弹横幅不响号角（降噪）
+		end
 end
 
 -- 胶囊：附近故人数量的实时小指示器。有人时显示，点开主窗口，无人自动隐藏
@@ -2708,9 +2711,8 @@ end
 ------------------------------------------------------------------------
 
 local eventFrame = CreateFrame("Frame");
-eventFrame:RegisterEvent("ADDON_LOADED");
-eventFrame:RegisterEvent("PLAYER_TARGET_CHANGED");
-eventFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED");
+	eventFrame:RegisterEvent("ADDON_LOADED");
+	eventFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED");
 eventFrame:RegisterEvent("NAME_PLATE_UNIT_REMOVED");
 eventFrame:RegisterEvent("UPDATE_MOUSEOVER_UNIT");
 eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED");
@@ -2747,14 +2749,6 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			print("|cff7fff7f[江湖录]|r 已开启。/tlist 或小地图按钮打开名录；宏「江湖录」已生成，可拖到动作条，或 /tlist bind 键名 绑定快捷键。");
 		else
 			print("|cffff2020[江湖录]|r 界面初始化出错：" .. err);
-		end
-	elseif event == "PLAYER_TARGET_CHANGED" then
-		-- 点名只作"相逢"提示；在附近名单的进出只认姓名板证据
-		if db then
-			local name = GetTargetName();
-			if name then
-				TargetList_Greet(name);
-			end
 		end
 	elseif event == "NAME_PLATE_UNIT_ADDED" then
 		-- 进入：查名单 → 记"令牌 -> 名字"映射 → 进"在附近"
