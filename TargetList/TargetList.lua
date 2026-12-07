@@ -758,9 +758,20 @@ local function DelWidth()
 	return math.max(44, 2 * db.fontSize + 20);
 end
 
+-- 名单行右侧三槽位（标签/备注/删除）：宽度按行宽百分比、字号兜底；缝隙也按百分比
+local function SlotWidth(rowW)
+	return math.max(math.floor(rowW * 0.12 + 0.5), DelWidth());
+end
+local function SlotGap(rowW)
+	return math.max(math.floor(rowW * 0.01 + 0.5), 6);
+end
+local function TagZone(rowW)
+	return math.max(math.floor(rowW * 0.14 + 0.5), 56);
+end
+
 local function LabelWidth(rowW)
-	-- 右侧三个固定槽位：标签 / 备注 / 删除，标签列也要留足，字号再大都不互相叠
-	return rowW - LabelX() - DelWidth() * 3 - 30;
+	-- 名字列 = 行宽 - 序号列 - 三槽位（标签/备注/删除）及其缝隙 - 标签预留区
+	return rowW - LabelX() - (2 * SlotWidth(rowW) + 3 * SlotGap(rowW)) - TagZone(rowW);
 end
 
 -- 名单里的文字沿用 GameFontHighlight 的字体和描边，只换成设置的字号
@@ -897,7 +908,7 @@ function TargetList_RefreshRows()
 		local tagText = db.nameTags and db.nameTags[name];
 		-- 标签固定占右侧第三格（备注左边），右对齐：字号再大也不会叠到备注/删除上
 		row.tagText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-		row.tagText:SetPoint("RIGHT", row, "RIGHT", -(DelWidth() * 2 + 20), 0);
+		row.tagText:SetPoint("RIGHT", row, "RIGHT", -(2 * SlotWidth(rowW) + 3 * SlotGap(rowW) + 6), 0);
 		row.tagText:SetJustifyH("RIGHT");
 		if tagText then
 			row.tagText:SetText(TagColoredText(tagText, tagText));
@@ -910,9 +921,10 @@ function TargetList_RefreshRows()
 		SetListFont(row.tagText);
 		-- 点标签文字弹下拉选标签 / 右键直接清除；要盖在选中区之上，否则点不到
 		row.tagBtn = CreateFrame("Button", nil, row);
-		row.tagBtn:SetSize(math.max(row.tagText:GetWidth() + 12, 40), rowH - 6);
-		row.tagBtn:SetPoint("RIGHT", row, "RIGHT", -(DelWidth() * 2 + 16), 0);
+		row.tagBtn:SetSize(math.max(row.tagText:GetWidth() + 12, 24), rowH - 6);
+		row.tagBtn:SetPoint("RIGHT", row, "RIGHT", -(2 * SlotWidth(rowW) + 3 * SlotGap(rowW)), 0);
 		row.tagBtn:SetFrameLevel(row:GetFrameLevel() + 2);
+		Rounded(row.tagBtn, "BACKGROUND", INPUT_TINT, 0.55):SetAllPoints(true); -- 比羊皮纸略深的底
 		row.tagBtn:EnableMouse(true);
 		row.tagBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp");
 		row.tagBtn:SetScript("OnClick", function(b, button)
@@ -933,7 +945,7 @@ function TargetList_RefreshRows()
 
 		local pick = CreateFrame("Button", nil, row);
 		pick:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0);
-		pick:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -(DelWidth() * 2 + 16), 0);
+		pick:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -(2 * SlotWidth(rowW) + 3 * SlotGap(rowW)), 0);
 		pick:EnableMouse(true);
 		pick:RegisterForClicks("LeftButtonUp");
 		pick:SetScript("OnEnter", function()
@@ -977,10 +989,11 @@ function TargetList_RefreshRows()
 		-- 备注按钮：悬停提示渲染后的备注，点击打开编辑器；有备注时文字变亮
 		local hasNote = db.notes and db.notes[name];
 		local noteBtn = CreateFrame("Button", nil, row);
-		noteBtn:SetSize(DelWidth(), rowH - 4);
-		noteBtn:SetPoint("RIGHT", row, "RIGHT", -(DelWidth() + 8), 0);
+		noteBtn:SetSize(SlotWidth(rowW), rowH - 6);
+		noteBtn:SetPoint("RIGHT", row, "RIGHT", -(SlotWidth(rowW) + 2 * SlotGap(rowW)), 0);
 		noteBtn:EnableMouse(true);
 		noteBtn:RegisterForClicks("LeftButtonUp");
+		Rounded(noteBtn, "BACKGROUND", INPUT_TINT, 0.55):SetAllPoints(true); -- 比羊皮纸略深的底
 		local noteText = noteBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 		noteText:SetPoint("CENTER");
 		noteText:SetText("备注");
@@ -1012,8 +1025,9 @@ function TargetList_RefreshRows()
 		-- 删除两段确认：第一次点变"确认"（红底醒目），再点才真删；鼠标移开复原
 		local del = CreateFrame("Button", nil, row);
 		del:SetFrameLevel(row:GetFrameLevel() + 2);
-		del:SetSize(DelWidth(), rowH - 4);
-		del:SetPoint("RIGHT", row, "RIGHT", -4, 0);
+		del:SetSize(SlotWidth(rowW), rowH - 6);
+		del:SetPoint("RIGHT", row, "RIGHT", -SlotGap(rowW), 0);
+		Rounded(del, "BACKGROUND", INPUT_TINT, 0.55):SetAllPoints(true); -- 比羊皮纸略深的底（确认态的红底盖在它上面）
 		local delText = del:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
 		delText:SetPoint("CENTER");
 		del:SetFontString(delText);
