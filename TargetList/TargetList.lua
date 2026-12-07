@@ -900,11 +900,11 @@ function TargetList_RefreshRows()
 		row.tagText:SetPoint("RIGHT", row, "RIGHT", -(DelWidth() * 2 + 20), 0);
 		row.tagText:SetJustifyH("RIGHT");
 		if tagText then
-			row.tagText:SetText(TagColoredText(tagText, "【" .. tagText .. "】"));
+			row.tagText:SetText(TagColoredText(tagText, tagText));
 			row.tagText:SetTextColor(unpack(BROWN));
 		else
-			-- 未挂标签也露出占位：名单里的标签下拉入口要看得见（【】游戏字体能渲染，‹›是方块）
-			row.tagText:SetText("【标签】");
+			-- 未挂标签也露出占位：名单里的标签下拉入口要看得见
+			row.tagText:SetText("标签");
 			row.tagText:SetTextColor(unpack(BROWN_FAINT));
 		end
 		SetListFont(row.tagText);
@@ -918,7 +918,7 @@ function TargetList_RefreshRows()
 		row.tagBtn:SetScript("OnClick", function(b, button)
 			if button == "RightButton" then
 				TargetList_SetRowTagNamed(name, nil);
-				row.tagText:SetText("【标签】");
+				row.tagText:SetText("标签");
 				row.tagText:SetTextColor(unpack(BROWN_FAINT));
 				TargetList_RefreshSubTabs();
 			else
@@ -1499,12 +1499,8 @@ local function CreateUI()
 	frame.tagEditInput = tagEditInput;
 	local tagSaveBtn = CreateStyledButton(settingsPanel, "保存", false, 52);
 	tagSaveBtn:SetPoint("LEFT", tagEditInput, "RIGHT", 8, 0);
-	local tagNewBtn = CreateStyledButton(settingsPanel, "新建", false, 52);
-	tagNewBtn:SetPoint("LEFT", tagSaveBtn, "RIGHT", 8, 0);
 	RegButton(tagSaveBtn, 52, 26);
 	RegText(tagSaveBtn.label, baseFontSize);
-	RegButton(tagNewBtn, 52, 26);
-	RegText(tagNewBtn.label, baseFontSize);
 	frame.tagSaveBtn = tagSaveBtn;
 	frame.tagNewBtn = tagNewBtn;
 
@@ -1603,7 +1599,7 @@ local function CreateUI()
 	frame.RefreshTagList = RefreshTagList;
 	RefreshTagList();
 
-	-- 保存：编辑中的名字+颜色写回（编辑器空选 = 新建）
+	-- 保存：编辑中的名字+颜色写回（编辑器空选 = 新建）；保存后清空编辑器回到新建态
 	tagSaveBtn:SetScript("OnClick", function()
 		local newName = tagEditInput:GetText();
 		if not newName or newName == "" then
@@ -1612,18 +1608,14 @@ local function CreateUI()
 		end
 		if selectedTag then
 			TargetList_UpdateCustomTag(selectedTag, newName, tagColor);
-			selectedTag = newName;
 		else
 			if not TargetList_AddCustomTag(newName, tagColor) then
 				print("|cffffd100[江湖录]|r 已有同名标签。");
 				return;
 			end
 		end
-		RefreshTagList();
+		SelectTag(nil); -- 清空文本框，回到新建态
 		TargetList_RefreshRows();
-	end);
-	tagNewBtn:SetScript("OnClick", function()
-		SelectTag(nil);
 	end);
 
 	-- 标题下的棕色细分隔线
@@ -2162,6 +2154,14 @@ LayoutPanel = function()
 	frame.menuBar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, bottomPad);
 	frame.menuBar:SetWidth(math.floor(56 * k + 0.5));
 
+	-- 菜单按钮：按各自实际高度动态排 y（按钮随字号缩放，写死坐标会挤在一起）
+	local menuPad = math.floor(12 * k + 0.5);
+	local menuGap = math.floor(14 * k + 0.5);
+	frame.btnList:ClearAllPoints();
+	frame.btnList:SetPoint("TOPLEFT", frame.menuBar, "TOPLEFT", math.floor(5 * k + 0.5), -menuPad);
+	frame.btnSettings:ClearAllPoints();
+	frame.btnSettings:SetPoint("TOPLEFT", frame.menuBar, "TOPLEFT", math.floor(5 * k + 0.5), -(menuPad + frame.btnList:GetHeight() + menuGap));
+
 	-- 标题区：标题独占左侧，右上角只有 ×
 	frame.title:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -pad);
 	frame.close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -pad, -pad);
@@ -2192,8 +2192,9 @@ LayoutPanel = function()
 
 	-- 名单滚动区（底部直接留白：扫描按钮已移除，"在附近"页签即是寻访）
 	local scrollY = tabsY + rowH + gap + (subH > 0 and (subH + gap) or 0);
+	local scrollRight = pad + math.floor(26 * k + 0.5); -- 滚动区右缘到窗口右缘（含滚动条让位）
 	frame.scrollFrame:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -scrollY);
-	frame.scrollFrame:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -(pad + math.floor(26 * k + 0.5)), bottomPad + rowH + gap);
+	frame.scrollFrame:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -scrollRight, bottomPad + rowH + gap);
 
 	-- 设置面板与内容列对齐（和名单互斥显示）
 	if frame.settingsPanel then
@@ -2210,8 +2211,9 @@ LayoutPanel = function()
 	frame.countText:SetPoint("RIGHT", frame.collapse, "LEFT", -gap, 0);
 	frame.countText:SetWidth(math.floor(90 * k + 0.5));
 
-	-- 名单行宽随窗口和字号
-	local rowW = math.max(w - 2 * pad - math.floor(56 * k + 0.5), 120);
+	-- 名单行宽 = 滚动视口宽再让出滚动条：行必须完整落在视口里，否则右缘被裁掉
+	-- （"删除"只显示半个字就是这个原因——之前行宽按窗口算，比视口宽出一截）
+	local rowW = math.max(w - contentX - scrollRight - math.floor(18 * k + 0.5), 120);
 	frame.rowsChild:SetWidth(rowW);
 	for _, row in ipairs(rows) do
 		row:SetWidth(rowW);
