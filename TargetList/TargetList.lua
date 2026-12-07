@@ -1705,6 +1705,7 @@ local function CreateUI()
 	soundSelBtn:SetPoint("LEFT", soundLabel, "RIGHT", 8, 0);
 	soundSelBtn:SetPoint("TOP", soundLabel, "TOP", 0, -2);
 	soundSelBtn:SetPoint("RIGHT", soundAudBtn, "LEFT", -8, 0);
+	RegButton(soundSelBtn, 150, 22); -- 高度随字号缩放，跟试听同高（宽度被左右锚点接管，SetWidth 不生效）
 	RegText(soundSelBtn.label, baseFontSize);
 	soundSelBtn:SetScript("OnClick", function()
 		TargetList_OpenSoundMenu(soundSelBtn, function(key)
