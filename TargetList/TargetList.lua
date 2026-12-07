@@ -301,15 +301,16 @@ local function NamesFromNameplates()
 		return found, total;
 	end
 	for i, plate in ipairs(C_NamePlate.GetNamePlates()) do
-		total = total + 1;
+		-- 只认帧上盖了令牌的姓名板。这台客户端经常不给令牌，而按序号拼的
+		-- "nameplateN" 指向的单位是错的（实测 5 块板全读成同一个怪名）——宁缺毋错
 		local unit = plate.namePlateUnitToken;
-		if type(unit) ~= "string" or unit == "" then
-			unit = "nameplate" .. i;
-		end
-		local first, second = UnitName(unit);
-		local name = MatchListedName(first, second);
-		if name then
-			found[strupper(name)] = name;
+		if type(unit) == "string" and unit ~= "" then
+			total = total + 1;
+			local first, second = UnitName(unit);
+			local name = MatchListedName(first, second);
+			if name then
+				found[strupper(name)] = name;
+			end
 		end
 	end
 	local list = {};
@@ -319,19 +320,24 @@ local function NamesFromNameplates()
 	return list, total;
 end
 
--- 对账：以当前姓名板为准清理"在附近"。REMOVED 事件偶尔缺席（令牌回收等怪癖），
--- 只靠事件会只进不出（人跑远了还挂在名单里）；这里定期把没有姓名板的人清出去
+-- 对账：以"事件令牌是否仍存活"为准清理"在附近"。不能用姓名板序号拼令牌做基准——
+-- 实测这台客户端帧上不给令牌时，按序号拼出来的令牌指向的单位是错的（张冠李戴），
+-- 会把刚进场的真重逢 2 秒内清掉。每个入列者都有 ADDED 递上来的令牌，查它还活着没
 local ReconcileNearby = function()
 	if not frame or not frame.nearby or next(frame.nearby) == nil then
 		return;
 	end
-	local current = {};
-	for _, n in ipairs(NamesFromNameplates()) do
-		current[strupper(n)] = true;
+	local alive = {};
+	if frame.plateNames then
+		for token, n in pairs(frame.plateNames) do
+			if UnitExists(token) then
+				alive[strupper(n)] = true;
+			end
+		end
 	end
 	local removed = false;
 	for up in pairs(frame.nearby) do
-		if not current[up] then
+		if not alive[up] then
 			frame.nearby[up] = nil;
 			removed = true;
 		end
@@ -1009,17 +1015,16 @@ function TargetList_RefreshRows()
 				end
 			end
 			if not (token and UnitExists(token)) then
-				-- 令牌表缺席/过期时现场扫一遍姓名板（令牌可能被回收复用）
+				-- 令牌表缺席/过期时现场扫一遍姓名板（只认帧上盖章的令牌，不拼序号）
 				if C_NamePlate and C_NamePlate.GetNamePlates then
-					for i, plate in ipairs(C_NamePlate.GetNamePlates()) do
+					for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
 						local t = plate.namePlateUnitToken;
-						if type(t) ~= "string" or t == "" then
-							t = "nameplate" .. i;
-						end
-						local nm = MatchListedName(UnitName(t));
-						if nm and strupper(nm) == strupper(name) and UnitExists(t) then
-							token = t;
-							break;
+						if type(t) == "string" and t ~= "" then
+							local nm = MatchListedName(UnitName(t));
+							if nm and strupper(nm) == strupper(name) and UnitExists(t) then
+								token = t;
+								break;
+							end
 						end
 					end
 				end
