@@ -2799,6 +2799,18 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 		-- 悬停同点名：只提示，不进名单
 		if db and frame then
 			local name = MatchListedName(UnitName("mouseover"));
+			if frame.debugUntil and GetTime() < frame.debugUntil then
+				local first, second = UnitName("mouseover");
+				local sv = "?";
+				if issecretvalue then
+					local ok, r = pcall(issecretvalue, first);
+					sv = ok and tostring(r) or ("调用出错：" .. tostring(r));
+				else
+					sv = "客户端没有 issecretvalue 这个接口";
+				end
+				print(("|cff7f7f7f[江湖录·诊断]|r 悬停：名字=%s/%s 秘密值=%s 匹配=%s"):format(
+					tostring(first), tostring(second), sv, tostring(name)));
+			end
 			if name then
 				TargetList_Greet(name);
 			end
@@ -2878,6 +2890,8 @@ SlashCmdList["TARGETLIST"] = function(msg)
 		end
 		print(("|cffffd100[江湖录]|r issecretvalue 接口：%s；本轮因秘密值跳过的匹配 %d 次"):format(
 			issecretvalue and "存在" or "不存在", db and db.secretSkips or 0));
+		print(("|cffffd100[江湖录]|r 友方姓名板开关 nameplateShowFriends=%s（应为 1，不是 1 则友方 NPC 没有姓名板）"):format(
+			tostring(GetCVar and GetCVar("nameplateShowFriends"))));
 		frame.debugUntil = (GetTime and GetTime() or 0) + 60; -- 接下来 60 秒，姓名板出现时打印诊断行
 		print("|cffffd100[江湖录]|r 诊断模式 60 秒：现在走到目标附近让它出现在屏幕上，看聊天栏的诊断行。");
 		local chunks = (frame and frame.scanChunks) or {};
