@@ -1318,12 +1318,14 @@ local function CreateUI()
 
 	frame = CreateFrame("Frame", "TargetListFrame", UIParent);
 	frame:SetResizable(true);
+	-- 宽度上限放宽到屏幕宽的 80%（高度仍 820）
+	local maxW = math.floor(((GetScreenWidth and GetScreenWidth()) or 1024) * 0.8 + 0.5);
 	-- 新客户端用 SetResizeBounds 取代了 SetMinResize/SetMaxResize（旧 API 已移除，调用会报 nil）
 	if frame.SetResizeBounds then
-		frame:SetResizeBounds(320, 420, 640, 820);
+		frame:SetResizeBounds(320, 420, maxW, 820);
 	else
 		frame:SetMinResize(320, 420);
-		frame:SetMaxResize(640, 820);
+		frame:SetMaxResize(maxW, 820);
 	end
 	frame:SetSize(db.ui and db.ui.w or 420, db.ui and db.ui.h or 520);
 	frame:SetMovable(true);
