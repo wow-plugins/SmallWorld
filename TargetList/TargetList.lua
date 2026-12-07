@@ -964,7 +964,8 @@ function TargetList_RefreshRows()
 		-- + /targetexact 名字宏。TargetUnit(令牌) 在这台客户端是暴雪专享调用，会弹"插件被禁用"框
 		local pick = CreateFrame("Button", nil, row, "InsecureActionButtonTemplate");
 		pick:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0);
-		pick:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -(2 * SlotWidth(rowW) + 3 * SlotGap(rowW)), 0);
+		-- 简洁模式整行都是选中热区；详细模式给右侧三槽位让位
+		pick:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -(frame.compact and 0 or (2 * SlotWidth(rowW) + 3 * SlotGap(rowW))), 0);
 		pick:RegisterForClicks("LeftButtonUp");
 		pick:SetAttribute("type", "macro");
 		pick:SetAttribute("useOnKeyDown", false);
