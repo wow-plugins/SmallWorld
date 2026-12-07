@@ -1220,6 +1220,16 @@ function TargetList_OpenTagMenu(name, anchor)
 		item:SetWidth(txt:GetWidth() + 16);
 		item:EnableMouse(true);
 		item:RegisterForClicks("LeftButtonUp");
+		-- 悬停高亮：淡底提示当前指向的标签
+		local hover = Rounded(item, "BACKGROUND", BROWN, 1);
+		hover:SetAllPoints(true);
+		hover:SetAlpha(0);
+		item:SetScript("OnEnter", function()
+			hover:SetAlpha(0.15);
+		end);
+		item:SetScript("OnLeave", function()
+			hover:SetAlpha(0);
+		end);
 		item:SetScript("OnClick", onClick);
 		if txt:GetWidth() + 32 > maxW then
 			maxW = txt:GetWidth() + 32;
@@ -2187,6 +2197,7 @@ local function CreateUI()
 			return;
 		end
 		frame.filter = "found";
+		TargetList_RefreshSubTabs(); -- 开窗切到"在附近"，子页签必须按实时集合重算，不能残留全部视图的标签
 		TargetList_ApplyFilter();
 		frame:Show();
 	end);
@@ -2388,6 +2399,7 @@ function TargetList_Toggle()
 		-- 打开默认"在附近"：列表由姓名板进出事件实时维护，无需扫描；
 		-- 「在附近」页签的完整寻访可让目标停在故人身上
 		frame.filter = "found";
+		TargetList_RefreshSubTabs(); -- 开窗切到"在附近"，子页签必须按实时集合重算，不能残留全部视图的标签
 		TargetList_ApplyFilter();
 		frame:Show();
 	end
