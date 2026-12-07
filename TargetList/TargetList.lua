@@ -2872,6 +2872,10 @@ SlashCmdList["TARGETLIST"] = function(msg)
 			issecretvalue and "存在" or "不存在", db and db.secretSkips or 0));
 		print(("|cffffd100[江湖录]|r 友方姓名板开关 nameplateShowFriends=%s（应为 1，不是 1 则友方 NPC 没有姓名板）"):format(
 			tostring(GetCVar and GetCVar("nameplateShowFriends"))));
+		for _, cv in ipairs({ "nameplateMaxRange", "nameplateMaxDistance", "nameplateRange", "nameplateOtherTopInset" }) do
+			local ok, v = pcall(GetCVar, cv);
+			print(("|cffffd100[江湖录]|r cvar %s = %s"):format(cv, ok and tostring(v) or "不存在"));
+		end
 		frame.debugUntil = (GetTime and GetTime() or 0) + 60; -- 接下来 60 秒，姓名板出现时打印诊断行
 		print("|cffffd100[江湖录]|r 诊断模式 60 秒：现在走到目标附近让它出现在屏幕上，看聊天栏的诊断行。");
 		local chunks = (frame and frame.scanChunks) or {};
