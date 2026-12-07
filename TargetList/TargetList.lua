@@ -2876,36 +2876,8 @@ SlashCmdList["TARGETLIST"] = function(msg)
 			local ok, v = pcall(GetCVar, cv);
 			print(("|cffffd100[江湖录]|r cvar %s = %s"):format(cv, ok and tostring(v) or "不存在"));
 		end
-		frame.debugUntil = (GetTime and GetTime() or 0) + 60; -- 接下来 60 秒，姓名板出现时打印诊断行
+		frame.debugUntil = (GetTime and GetTime() or 0) + 60; -- 接下来 60 秒，姓名板出现/悬停时打印诊断行
 		print("|cffffd100[江湖录]|r 诊断模式 60 秒：现在走到目标附近让它出现在屏幕上，看聊天栏的诊断行。");
-		local chunks = (frame and frame.scanChunks) or {};
-		local macro = frame and frame.scanBtn and frame.scanBtn:GetAttribute("macrotext") or "";
-		print(("|cffffd100[江湖录]|r 共 %d 批；扫描按钮的宏：%s"):format(#chunks, macro ~= "" and macro or "（空）"));
-		for i, body in ipairs(chunks) do
-			print(("|cff7f7f7f[江湖录]|r 第 %d 批：%s"):format(i, body));
-		end
-		if C_NamePlate and C_NamePlate.GetNamePlates then
-			local plates = C_NamePlate.GetNamePlates();
-			print(("|cffffd100[江湖录]|r 姓名板 %d 个（原文）："):format(#plates));
-			for i, plate in ipairs(plates) do
-				local unit = plate.namePlateUnitToken;
-				local tokenTag = type(unit) == "string" and unit or ("nameplate" .. i .. "（帧上没给令牌）");
-				if type(unit) ~= "string" or unit == "" then
-					unit = "nameplate" .. i;
-				end
-				local a, b = UnitName(unit);
-				print(("|cff7f7f7f[江湖录]|r %d. %s：[%s] | [%s]%s"):format(i, tokenTag,
-					a or "读不到", b or "", (a and issecretvalue(a)) and "（加密）" or ""));
-			end
-		end
-		local ta, tb = UnitName("target");
-		print(("|cffffd100[江湖录]|r 目标原文：[%s] | [%s]%s"):format(ta or "无", tb or "", (ta and issecretvalue(ta)) and "（加密）" or ""));
-		local cur = GetTargetName();
-		if cur then
-			print(("|cffffd100[江湖录]|r 当前目标：%s"):format(cur));
-		else
-			print("|cffffd100[江湖录]|r 当前目标：无，或名字不可读");
-		end
 	elseif cmd == "test" then
 		-- 诊断：让"在附近"页签改去 /click 一个只会"说话"的测试按钮，判定 /click 串接通道是否可用
 		if frame and frame.tabFound and not InCombatLockdown() then
