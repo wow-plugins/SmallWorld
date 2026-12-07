@@ -1470,20 +1470,17 @@ local function CreateUI()
 	tagMgrLabel:SetTextColor(unpack(BROWN_DIM));
 	tagMgrLabel:SetText("标签管理（点标签编辑，或新建）");
 	RegText(tagMgrLabel, baseFontSize);
-	local tagListScroll = CreateFrame("ScrollFrame", nil, settingsPanel, "UIPanelScrollFrameTemplate");
-	tagListScroll:SetHeight(92);
-	tagListScroll:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -84);
-	tagListScroll:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
-	local tagListChild = CreateFrame("Frame", nil, tagListScroll);
-	tagListChild:SetSize(280, 1);
-	tagListScroll:SetScrollChild(tagListChild);
+	-- 标签列表：分页容器（每页 10 条、一行两列），不用滚动
+	local tagListChild = CreateFrame("Frame", nil, settingsPanel);
+	tagListChild:SetSize(300, 100);
+	tagListChild:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -84);
 	frame.tagListChild = tagListChild;
 
 	-- 编辑行：色块（点开暴雪取色器）+ 名字输入框 + 保存 / 新建
 	local tagColor = "ffcc6a"; -- 编辑器当前颜色（hex）
 	local tagEditSwatch = CreateFrame("Button", nil, settingsPanel);
-	tagEditSwatch:SetSize(22, 22);
-	tagEditSwatch:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -184);
+	tagEditSwatch:SetSize(20, 20);
+	tagEditSwatch:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -188);
 	local tagColorTex = tagEditSwatch:CreateTexture(nil, "OVERLAY");
 	tagColorTex:SetAllPoints(true);
 	local function SetTagColorHex(hex) -- 必须在 tagColorTex 声明之后定义，才能捕获到它
@@ -1517,8 +1514,8 @@ local function CreateUI()
 		});
 	end);
 	local tagEditInput = CreateFrame("EditBox", nil, settingsPanel);
-	tagEditInput:SetSize(140, 22);
-	tagEditInput:SetPoint("LEFT", tagEditSwatch, "RIGHT", 8, 0);
+	tagEditInput:SetSize(92, 20);
+	tagEditInput:SetPoint("LEFT", tagEditSwatch, "RIGHT", 6, 0);
 	Rounded(tagEditInput, "BACKGROUND", INPUT_TINT, 1):SetAllPoints(true);
 	tagEditInput:SetFontObject(GameFontHighlight);
 	tagEditInput:SetTextColor(0, 0, 0, 1);
@@ -1526,15 +1523,32 @@ local function CreateUI()
 	tagEditInput:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
 	RegText(tagEditInput, baseFontSize);
 	frame.tagEditInput = tagEditInput;
-	local tagSaveBtn = CreateStyledButton(settingsPanel, "保存", false, 52);
-	tagSaveBtn:SetPoint("LEFT", tagEditInput, "RIGHT", 8, 0);
-	RegButton(tagSaveBtn, 52, 26);
+	local tagSaveBtn = CreateStyledButton(settingsPanel, "保存", false, 44, nil, 22);
+	tagSaveBtn:SetPoint("LEFT", tagEditInput, "RIGHT", 6, 0);
+	-- 翻页：上一页 / 页码 / 下一页，放在保存右侧
+	local tagPrevBtn = CreateStyledButton(settingsPanel, "上一页", false, 46, nil, 22);
+	tagPrevBtn:SetPoint("LEFT", tagSaveBtn, "RIGHT", 6, 0);
+	local tagPageText = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	tagPageText:SetPoint("LEFT", tagPrevBtn, "RIGHT", 4, 0);
+	tagPageText:SetTextColor(unpack(BROWN));
+	RegText(tagPageText, baseFontSize);
+	local tagNextBtn = CreateStyledButton(settingsPanel, "下一页", false, 46, nil, 22);
+	tagNextBtn:SetPoint("LEFT", tagPageText, "RIGHT", 4, 0);
+	RegButton(tagSaveBtn, 44, 22);
 	RegText(tagSaveBtn.label, baseFontSize);
+	RegButton(tagPrevBtn, 46, 22);
+	RegText(tagPrevBtn.label, baseFontSize);
+	RegButton(tagNextBtn, 46, 22);
+	RegText(tagNextBtn.label, baseFontSize);
+	frame.tagPrevBtn = tagPrevBtn;
+	frame.tagNextBtn = tagNextBtn;
+	frame.tagPageText = tagPageText;
 	frame.tagSaveBtn = tagSaveBtn;
 	frame.tagNewBtn = tagNewBtn;
 
 	-- 列表行：点行选中进编辑器；删除两段确认（同名单：删除 → 确认红，鼠标移开复原）
 	local selectedTag; -- 正在编辑的标签名（nil = 新建）
+	local tagListPage = 1;
 	local RefreshTagList;
 	local function SelectTag(name)
 		selectedTag = name;
@@ -1554,11 +1568,26 @@ local function CreateUI()
 		for _, o in ipairs({ tagListChild:GetChildren() }) do
 			o:Hide(); o:SetParent(nil);
 		end
-		local y = 0;
-		for _, ct in ipairs(db.customTags or {}) do
+		-- 分页：每页 10 条、一行两列；行距随字号
+		local all = db.customTags or {};
+		local perPage = 10;
+		local totalPages = math.max(1, math.ceil(#all / perPage));
+		tagListPage = math.max(1, math.min(tagListPage, totalPages));
+		local k = db.fontSize / baseFontSize;
+		local pitch = math.max(math.floor(20 * k + 0.5), 20);
+		local rowH = pitch - 2;
+		local colW = math.max(math.floor((settingsPanel:GetWidth() - 20 - 12) / 2 + 0.5), 120);
+		tagListChild:SetWidth(2 * colW + 12);
+		local first = (tagListPage - 1) * perPage;
+		local last = math.min(first + perPage, #all);
+		for i = first + 1, last do
+			local ct = all[i];
+			local slot = i - first - 1;
+			local col = slot % 2; -- 0=左列 1=右列
+			local rowi = math.floor(slot / 2); -- 0..4
 			local row = CreateFrame("Button", nil, tagListChild);
-			row:SetSize(280, 22);
-			row:SetPoint("TOPLEFT", tagListChild, "TOPLEFT", 0, -y);
+			row:SetSize(colW, rowH);
+			row:SetPoint("TOPLEFT", tagListChild, "TOPLEFT", col * (colW + 12), -rowi * pitch);
 			if selectedTag == ct.name then
 				Rounded(row, "BACKGROUND", BROWN, 0.18):SetAllPoints(true);
 			end
@@ -1580,7 +1609,7 @@ local function CreateUI()
 				SelectTag(ct.name);
 			end);
 			local delBtn = CreateFrame("Button", nil, row);
-			delBtn:SetSize(44, 18);
+			delBtn:SetSize(DelWidth(), rowH);
 			delBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0);
 			delBtn:SetFrameLevel(row:GetFrameLevel() + 1);
 			delBtn:EnableMouse(true);
@@ -1621,9 +1650,12 @@ local function CreateUI()
 				end
 				TargetList_RefreshRows();
 			end);
-			y = y + 24;
 		end
-		tagListChild:SetHeight(math.max(y, 1)); -- 滚动范围跟随内容，否则超出视口的行被裁掉
+		tagListChild:SetHeight(5 * pitch);
+		-- 编辑行锚在列表块下方（块高随字号/行距变），其余控件 LEFT 链在色块上会跟着走
+		tagEditSwatch:ClearAllPoints();
+		tagEditSwatch:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -(84 + 5 * pitch + 10));
+		tagPageText:SetText(("%d/%d"):format(tagListPage, totalPages));
 	end;
 	frame.RefreshTagList = RefreshTagList;
 	RefreshTagList();
@@ -1642,9 +1674,23 @@ local function CreateUI()
 				print("|cffffd100[江湖录]|r 已有同名标签。");
 				return;
 			end
+			tagListPage = math.max(1, math.ceil(#(db.customTags or {}) / 10)); -- 新标签排在末尾，翻到它那页
 		end
 		SelectTag(nil); -- 清空文本框，回到新建态
 		TargetList_RefreshRows();
+	end);
+	tagPrevBtn:SetScript("OnClick", function()
+		if tagListPage > 1 then
+			tagListPage = tagListPage - 1;
+			RefreshTagList();
+		end
+	end);
+	tagNextBtn:SetScript("OnClick", function()
+		local totalPages = math.max(1, math.ceil(#(db.customTags or {}) / 10));
+		if tagListPage < totalPages then
+			tagListPage = tagListPage + 1;
+			RefreshTagList();
+		end
 	end);
 
 	-- 标题下的棕色细分隔线
@@ -2231,6 +2277,7 @@ LayoutPanel = function()
 		frame.settingsPanel:ClearAllPoints();
 		frame.settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -(topH + gap));
 		frame.settingsPanel:SetWidth(math.max(w - contentX - pad, 100));
+		frame.settingsPanel:SetHeight(math.floor(240 * k + 0.5)); -- 高度也随字号，标签列表/编辑器按比例排
 	end
 
 	-- 底部固定区：收起在右、人数挂在它左侧。注意底边锚点的 y 正数才是向上（窗口内），
