@@ -530,9 +530,46 @@ end
 
 -- 命中横幅：号角声 + 贴在目标头像框旁的红字（FinishScan 和事件路径共用）
 -- noHorn = 只弹横幅不响号角（第一个故人之后的后续出现用）
+-- 重逢音效候选：从客户端 SOUNDKIT 表按提示类关键字动态筛（表随客户端增删音效，这里不用改）
+local SOUND_KEYWORDS = { "WARNING", "ALERT", "ALARM", "HEROIC_ENCOUNTER", "SCARY", "RARE" };
+local function CollectAlertSounds()
+	local found = {};
+	if type(SOUNDKIT) == "table" then
+		for key in pairs(SOUNDKIT) do
+			if type(key) == "string" then
+				for _, w in ipairs(SOUND_KEYWORDS) do
+					if key:find(w) then
+						found[#found + 1] = key;
+						break;
+					end
+				end
+			end
+		end
+	end
+	table.sort(found);
+	-- 默认号角固定第一位；按名字序补足，总数控制在 20 条上下
+	local list = { "RAID_WARNING" };
+	for _, key in ipairs(found) do
+		if key ~= "RAID_WARNING" then
+			list[#list + 1] = key;
+			if #list >= 20 then
+				break;
+			end
+		end
+	end
+	return list;
+end
+
+-- 播放重逢音效：用设置里选中的键名从 SOUNDKIT 取 ID；未选/取不到回落默认号角
+local function PlayAlertSound()
+	local key = db.soundKey;
+	local id = (key and SOUNDKIT and SOUNDKIT[key]) or (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959;
+	PlaySound(id, "Master");
+end
+
 local function AlertBanner(name, noHorn)
 	if not noHorn then
-		PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master");
+		PlayAlertSound();
 	end
 	if frame and frame.alertHolder then
 		frame.alertText:SetText(("故人重逢：%s"):format(name));
@@ -1262,6 +1299,86 @@ function TargetList_OpenTagMenu(name, anchor)
 	tagMenuFrame:Show();
 end
 
+-- 重逢音效选择弹窗：列出提示类候选，点条目 = 选中并试听；点外面/ESC 关闭
+local soundMenuFrame, soundMenuShade;
+function TargetList_OpenSoundMenu(anchor, onPick)
+	if not soundMenuFrame then
+		soundMenuShade = CreateFrame("Button", "TargetListSoundMenuShade", UIParent);
+		soundMenuShade:SetFrameStrata("TOOLTIP");
+		soundMenuShade:SetFrameLevel(900);
+		soundMenuShade:EnableMouse(true);
+		soundMenuShade:RegisterForClicks("AnyDown");
+		soundMenuShade:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0);
+		soundMenuShade:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0, 0);
+		soundMenuShade:SetScript("OnClick", function()
+			soundMenuFrame:Hide();
+		end);
+		soundMenuFrame = CreateFrame("Frame", "TargetListSoundMenu", UIParent);
+		soundMenuFrame:SetFrameStrata("TOOLTIP");
+		soundMenuFrame:SetFrameLevel(910);
+		Rounded(soundMenuFrame, "BACKGROUND", {0.060, 0.055, 0.070}, 0.92):SetAllPoints(true);
+		RoundedBorder(soundMenuFrame, "OVERLAY", {0.850, 0.680, 0.330}, 0.90):SetAllPoints(true);
+		if UISpecialFrames then
+			UISpecialFrames[#UISpecialFrames + 1] = "TargetListSoundMenu";
+		end
+		soundMenuFrame:HookScript("OnHide", function()
+			soundMenuShade:Hide();
+		end);
+	end
+	for _, o in ipairs({ soundMenuFrame:GetChildren() }) do
+		o:Hide();
+		o:SetParent(nil);
+	end
+	local y = 8;
+	local maxW = 110;
+	local items = {};
+	local menuK = db.fontSize / baseFontSize;
+	for _, key in ipairs(CollectAlertSounds()) do
+		local h = math.max(math.floor(22 * menuK + 0.5), db.fontSize + 10);
+		local item = CreateFrame("Button", nil, soundMenuFrame);
+		item:SetHeight(h);
+		item:SetPoint("TOPLEFT", soundMenuFrame, "TOPLEFT", 6, -y);
+		local txt = item:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		txt:SetPoint("LEFT", 8, 0);
+		txt:SetJustifyH("LEFT");
+		txt:SetText(key);
+		txt:SetTextColor(unpack(BROWN));
+		SetListFont(txt);
+		item:SetFontString(txt);
+		item:SetWidth(txt:GetWidth() + 16);
+		items[#items + 1] = item;
+		item:EnableMouse(true);
+		item:RegisterForClicks("LeftButtonUp");
+		local hover = Rounded(item, "BACKGROUND", {0.980, 0.940, 0.820}, 1);
+		hover:SetAllPoints(true);
+		hover:SetAlpha(0);
+		item:SetScript("OnEnter", function()
+			hover:SetAlpha(0.22);
+		end);
+		item:SetScript("OnLeave", function()
+			hover:SetAlpha(0);
+		end);
+		item:SetScript("OnClick", function()
+			onPick(key);
+			PlaySound(SOUNDKIT and SOUNDKIT[key] or 8959, "Master"); -- 选中即试听
+			soundMenuFrame:Hide();
+		end);
+		if txt:GetWidth() + 32 > maxW then
+			maxW = txt:GetWidth() + 32;
+		end
+		y = y + h + 4;
+	end
+	soundMenuFrame:SetWidth(maxW);
+	soundMenuFrame:SetHeight(y + 6);
+	for _, it in ipairs(items) do
+		it:SetWidth(maxW - 12);
+	end
+	soundMenuFrame:ClearAllPoints();
+	soundMenuFrame:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4);
+	soundMenuShade:Show();
+	soundMenuFrame:Show();
+end
+
 -- 按当前视图摆放名单行：全部，或只留"在附近"的人。
 -- 只动行容器（普通框架）的显示和位置，战斗中也能切换
 function TargetList_ApplyFilter()
@@ -1450,7 +1567,7 @@ local function CreateUI()
 
 	-- 设置面板：字号区 + 标签管理区（中间分隔线，互斥显示于名单内容）
 	local settingsPanel = CreateFrame("Frame", nil, frame);
-	settingsPanel:SetSize(frame:GetWidth() - 52, 240);
+	settingsPanel:SetSize(frame:GetWidth() - 52, 270);
 	settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", 52, -56);
 	settingsPanel:Hide(); -- 首次加载只显示名单；点左侧「设置」才出现（否则两页内容叠在一起）
 	frame.settingsPanel = settingsPanel;
@@ -1565,6 +1682,29 @@ local function CreateUI()
 	frame.tagPrevBtn = tagPrevBtn;
 	frame.tagNextBtn = tagNextBtn;
 	frame.tagPageText = tagPageText;
+
+	-- 重逢音效：从客户端 SOUNDKIT 的提示类音效里选（点选择器弹列表，点条目即选中并试听）
+	local soundLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	soundLabel:SetPoint("TOPLEFT", tagEditSwatch, "BOTTOMLEFT", 0, -10);
+	soundLabel:SetTextColor(unpack(BROWN_DIM));
+	soundLabel:SetText("重逢音效");
+	RegText(soundLabel, baseFontSize);
+	local soundSelBtn = CreateStyledButton(settingsPanel, db.soundKey or "RAID_WARNING", false, 150, nil, 22);
+	soundSelBtn:SetPoint("LEFT", soundLabel, "RIGHT", 8, 0);
+	RegButton(soundSelBtn, 150, 22);
+	RegText(soundSelBtn.label, baseFontSize);
+	soundSelBtn:SetScript("OnClick", function()
+		TargetList_OpenSoundMenu(soundSelBtn, function(key)
+			db.soundKey = key;
+			soundSelBtn:SetText(key);
+		end);
+	end);
+	local soundAudBtn = CreateStyledButton(settingsPanel, "试听", false, 44, nil, 22);
+	soundAudBtn:SetPoint("LEFT", soundSelBtn, "RIGHT", 6, 0);
+	RegButton(soundAudBtn, 44, 22);
+	RegText(soundAudBtn.label, baseFontSize);
+	soundAudBtn:SetScript("OnClick", PlayAlertSound);
+	frame.soundSelBtn = soundSelBtn;
 	frame.tagSaveBtn = tagSaveBtn;
 	frame.tagNewBtn = tagNewBtn;
 
@@ -2305,7 +2445,7 @@ LayoutPanel = function()
 		frame.settingsPanel:ClearAllPoints();
 		frame.settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -(topH + gap));
 		frame.settingsPanel:SetWidth(math.max(w - contentX - pad, 100));
-		frame.settingsPanel:SetHeight(math.floor(240 * k + 0.5)); -- 高度也随字号，标签列表/编辑器按比例排
+		frame.settingsPanel:SetHeight(math.floor(270 * k + 0.5)); -- 高度也随字号，标签列表/编辑器/音效行按比例排
 	end
 
 	-- 底部固定区：收起在右、人数挂在它左侧。注意底边锚点的 y 正数才是向上（窗口内），
