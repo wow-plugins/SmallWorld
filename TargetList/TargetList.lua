@@ -1695,9 +1695,16 @@ local function CreateUI()
 	soundLabel:SetTextColor(unpack(BROWN_DIM));
 	soundLabel:SetText("重逢音效");
 	RegText(soundLabel, baseFontSize);
+	-- 试听贴面板右缘、选择器吃掉中间全部剩余宽度：长名字（如 ALARM_CLOCK_WARNING）不外溢
+	local soundAudBtn = CreateStyledButton(settingsPanel, "试听", false, 44, nil, 22);
+	soundAudBtn:SetPoint("TOP", soundLabel, "TOP", 0, -2);
+	soundAudBtn:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
+	RegButton(soundAudBtn, 44, 22);
+	RegText(soundAudBtn.label, baseFontSize);
 	local soundSelBtn = CreateStyledButton(settingsPanel, db.soundKey or "RAID_WARNING", false, 150, nil, 22);
 	soundSelBtn:SetPoint("LEFT", soundLabel, "RIGHT", 8, 0);
-	RegButton(soundSelBtn, 150, 22);
+	soundSelBtn:SetPoint("TOP", soundLabel, "TOP", 0, -2);
+	soundSelBtn:SetPoint("RIGHT", soundAudBtn, "LEFT", -8, 0);
 	RegText(soundSelBtn.label, baseFontSize);
 	soundSelBtn:SetScript("OnClick", function()
 		TargetList_OpenSoundMenu(soundSelBtn, function(key)
@@ -1705,10 +1712,6 @@ local function CreateUI()
 			soundSelBtn:SetText(key);
 		end);
 	end);
-	local soundAudBtn = CreateStyledButton(settingsPanel, "试听", false, 44, nil, 22);
-	soundAudBtn:SetPoint("LEFT", soundSelBtn, "RIGHT", 6, 0);
-	RegButton(soundAudBtn, 44, 22);
-	RegText(soundAudBtn.label, baseFontSize);
 	soundAudBtn:SetScript("OnClick", PlayAlertSound);
 	frame.soundSelBtn = soundSelBtn;
 	frame.tagSaveBtn = tagSaveBtn;
