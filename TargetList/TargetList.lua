@@ -393,15 +393,26 @@ function TargetList_AddName(text)
 	end
 	db.names[#db.names + 1] = name;
 	RebuildLookup();
-	-- 录入瞬间补扫当前姓名板：人在 40 码内时其姓名板早已出现，不会再有 ADDED 事件。
-	-- 主动补一次在场判定（顺带补记令牌，离场照常减员），"在附近"立刻包含他
-	if frame and C_NamePlate and C_NamePlate.GetNamePlates then
-		for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
-			local unit = plate.namePlateUnitToken;
-			if type(unit) == "string" and unit ~= "" then
-				local matched = MatchListedName(UnitName(unit));
-				if matched then
-					TargetList_NoteNearby(matched, unit);
+	-- 录入瞬间补扫：人在 40 码内时其姓名板早已出现，不会再有 ADDED 事件，主动补一次在场判定
+	if frame then
+		-- 先核对令牌表（事件递过令牌但帧上没盖章时也有效）
+		if frame.plateNames then
+			for token, n in pairs(frame.plateNames) do
+				if strupper(n) == strupper(name) and UnitExists(token) then
+					TargetList_NoteNearby(name, token);
+					break;
+				end
+			end
+		end
+		-- 再扫一遍帧上盖章的姓名板，把其他在场的名单内的人也一并补齐
+		if C_NamePlate and C_NamePlate.GetNamePlates then
+			for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
+				local unit = plate.namePlateUnitToken;
+				if type(unit) == "string" and unit ~= "" then
+					local matched = MatchListedName(UnitName(unit));
+					if matched then
+						TargetList_NoteNearby(matched, unit);
+					end
 				end
 			end
 		end
@@ -753,14 +764,10 @@ function TargetList_UpdatePill()
 	if not frame or not frame.pill then
 		return;
 	end
-	local seen = {};
+	-- 胶囊和框体共用同一份数据源：在附近集合（frame.nearby）
 	local n = 0;
-	for _, name in pairs(frame.plateNames or {}) do
-		local key = strupper(name);
-		if not seen[key] then
-			seen[key] = true;
-			n = n + 1;
-		end
+	for _ in pairs(frame.nearby or {}) do
+		n = n + 1;
 	end
 	frame.pillCount = n;
 	frame.pillText:SetText(("故人 %d"):format(n));
@@ -2768,13 +2775,18 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 				print(("|cff7f7f7f[江湖录·诊断]|r 姓名板 %s 出现：名字=%s/%s 秘密值=%s 匹配=%s"):format(
 					tostring(arg1), tostring(first), tostring(second), sv, tostring(name)));
 			end
-			if name then
+			-- 名字可读（非秘密值）就记入令牌表：在名单里记匹配名，不在的记全名。
+			-- 所有姓名板单位都记——录入补扫靠这张表核对"谁此刻在场"
+			local secret = first == nil or (issecretvalue and issecretvalue(first));
+			if not secret then
 				local prev = frame.plateNames[arg1];
-				if prev and strupper(prev) ~= strupper(name) then
+				if prev and strupper(prev) ~= strupper(name or prev) and frame.nearby then
 					frame.nearby[strupper(prev)] = nil; -- 令牌被新单位复用：旧名字离场
 				end
-				frame.plateNames[arg1] = name;
-				TargetList_NoteNearby(name, arg1);
+				frame.plateNames[arg1] = name or ((second and second ~= "" and second ~= (GetRealmName and GetRealmName())) and (first .. " " .. second) or first);
+				if name then
+					TargetList_NoteNearby(name, arg1);
+				end
 			end
 		end
 	elseif event == "UPDATE_MOUSEOVER_UNIT" then
