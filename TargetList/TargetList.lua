@@ -1204,6 +1204,7 @@ function TargetList_OpenTagMenu(name, anchor)
 	end
 	local y = 8;
 	local maxW = 110;
+	local items = {}; -- 统一宽度用：菜单算出最终宽度后，让每项跟菜单等宽
 	local menuK = db.fontSize / baseFontSize;
 	local function menuItem(text, hex, onClick)
 		local h = math.max(math.floor(22 * menuK + 0.5), db.fontSize + 10);
@@ -1218,6 +1219,7 @@ function TargetList_OpenTagMenu(name, anchor)
 		SetListFont(txt); -- 菜单文字跟随字号设置
 		item:SetFontString(txt);
 		item:SetWidth(txt:GetWidth() + 16);
+		items[#items + 1] = item;
 		item:EnableMouse(true);
 		item:RegisterForClicks("LeftButtonUp");
 		-- 悬停高亮：菜单底是近黑色，淡棕看不出来，用米亮色叠加才明显
@@ -1251,6 +1253,9 @@ function TargetList_OpenTagMenu(name, anchor)
 	end);
 	tagMenuFrame:SetWidth(maxW);
 	tagMenuFrame:SetHeight(y + 6);
+	for _, it in ipairs(items) do
+		it:SetWidth(maxW - 12); -- 悬停底跟菜单等宽（左右各缩进 6），不割裂
+	end
 	tagMenuFrame:ClearAllPoints();
 	tagMenuFrame:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", -2, -4);
 	tagMenuShade:Show();
