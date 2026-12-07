@@ -40,7 +40,6 @@ local db;
 local baseFontSize = 12; -- 客户端 GameFontHighlight 的字号，读档时取一次；默认字号和行高都以此为基准
 local lookup = {}; -- [大写名字] = true，大小写不敏感的查找表
 local rows = {};   -- 当前的名单行 UI
-local alertTimer;
 
 local frame; -- 主窗口（CreateUI 里创建）
 
@@ -335,13 +334,6 @@ local ReconcileNearby = function()
 			end
 		end
 	end
-	local removed = false;
-	for up in pairs(frame.nearby) do
-		if not alive[up] then
-			frame.nearby[up] = nil;
-			removed = true;
-		end
-	end
 	if removed then
 		TargetList_UpdatePill();
 		TargetList_RefreshSubTabs();
@@ -571,31 +563,14 @@ local function CollectAlertSounds()
 	return list;
 end
 
--- 播放重逢音效：用设置里选中的键名从 SOUNDKIT 取 ID；未选/取不到回落默认号角
+-- 播放重逢音效：用设置里选中的键名从 SOUNDKIT 取 ID；选了"无"就静默；未选/取不到回落默认号角
 local function PlayAlertSound()
 	local key = db.soundKey;
+	if key == "NONE" then
+		return;
+	end
 	local id = (key and SOUNDKIT and SOUNDKIT[key]) or (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959;
 	PlaySound(id, "Master");
-end
-
-local function AlertBanner(name, noHorn)
-	if not noHorn then
-		PlayAlertSound();
-	end
-	if frame and frame.alertHolder then
-		frame.alertText:SetText(("故人重逢：%s"):format(name));
-		frame.alertHolder:Show();
-		if frame.alertEditMode then
-			return; -- 设置模式横幅常显，不自动隐藏
-		end
-		if alertTimer then
-			alertTimer:Cancel();
-		end
-		alertTimer = C_Timer.NewTimer(4, function()
-			frame.alertHolder:Hide();
-			alertTimer = nil;
-		end);
-	end
 end
 
 -- 寻访收尾：命中事件在点击处理结束后的同一帧派发，所以要等点击全部结束
@@ -620,7 +595,6 @@ local function FinishScan()
 	if #hits > 0 then
 		frame.filter = "found"; -- 有命中：切到"在附近"实时视图
 		TargetList_RefreshSubTabs(); -- 视图变了，子页签按实时集合重算
-		AlertBanner(hits[#hits]);
 		print(("|cffff2020[江湖录]|r 寻访完成，在附近 %d 人：%s"):format(#hits, table.concat(hits, "、")));
 	end
 	-- 0 命中不打印：胶囊计数和"在附近"列表本身就是结果
@@ -727,14 +701,12 @@ function TargetList_Scan()
 end
 
 ------------------------------------------------------------------------
--- 命中提示：号角声 + 屏幕顶部红字横幅 + 聊天栏
+-- 相逢：提示策略 = 0→1 音效+聊天行；宽横幅提示已按需求移除（胶囊+音效足够）
 ------------------------------------------------------------------------
 
--- 实时相逢（参考 ForeverGuide 稀有怪提示）：姓名板出现/鼠标悬停/目标切换时，
--- 单位在名录里就计入 frame.nearby（进入/离开成对事件维护的实时集合）。
--- 提示策略：0→1 响号角；之后新面孔只弹横幅；点名重逢 60 秒冷却
-local nearbySeen = {};
--- 姓名板证据（含寻访命中）：进"在附近"实时集合；新面孔弹横幅（首人带号角）
+-- 实时相逢（参考 ForeverGuide 稀有怪提示）：姓名板出现时，单位在名录里就计入
+-- frame.nearby（进入/离开成对事件维护的实时集合）。
+-- 姓名板证据（含寻访命中）：进"在附近"实时集合
 function TargetList_NoteNearby(name, token)
 	if frame and frame.batchActive then
 		AddHit(name); -- 去重后计入本批
@@ -751,9 +723,9 @@ function TargetList_NoteNearby(name, token)
 	end
 	local wasEmpty = next(frame.nearby) == nil;
 	frame.nearby[upper] = name;
-	-- 提示策略：只在 0→1 时号角+横幅+聊天行；之后的新面孔完全静默（列表/胶囊/子页签照常更新）
+	-- 提示策略：只在 0→1 时音效+聊天行（画面由胶囊数字承担，宽横幅已移除）；之后的新面孔完全静默
 	if wasEmpty then
-		AlertBanner(name);
+		PlayAlertSound();
 		print(("|cffff2020[江湖录]|r 相逢 |cffff6060%s|r 出现在附近！"):format(name));
 	end
 	TargetList_UpdatePill();
@@ -761,19 +733,6 @@ function TargetList_NoteNearby(name, token)
 	if frame:IsShown() and frame.filter == "found" then
 		TargetList_ApplyFilter();
 	end
-end
-
--- 悬停/点名：只作"相逢"提示（60 秒冷却），不改变在附近名单——进出只认姓名板证据
-function TargetList_Greet(name)
-	if not frame or not frame.nearby or frame.nearby[strupper(name)] == nil then
-		return;
-	end
-	local upper = strupper(name);
-	local now = GetTime and GetTime() or 0;
-		if not nearbySeen[upper] or (now - nearbySeen[upper]) >= 60 then
-			nearbySeen[upper] = now;
-			AlertBanner(name, true); -- 悬停检查只弹横幅不响号角（降噪）
-		end
 end
 
 -- 胶囊：附近故人数量的实时小指示器。有人时显示，点开主窗口，无人自动隐藏
@@ -1339,6 +1298,42 @@ function TargetList_OpenSoundMenu(anchor, onPick)
 	local maxW = 110;
 	local items = {};
 	local menuK = db.fontSize / baseFontSize;
+	local function addMenuItem(label, dim, onClick)
+		local h = math.max(math.floor(22 * menuK + 0.5), db.fontSize + 10);
+		local item = CreateFrame("Button", nil, soundMenuFrame);
+		item:SetHeight(h);
+		item:SetPoint("TOPLEFT", soundMenuFrame, "TOPLEFT", 6, -y);
+		local txt = item:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+		txt:SetPoint("LEFT", 8, 0);
+		txt:SetJustifyH("LEFT");
+		txt:SetText(label);
+		txt:SetTextColor(unpack(dim and BROWN_FAINT or BROWN));
+		SetListFont(txt);
+		item:SetFontString(txt);
+		item:SetWidth(txt:GetWidth() + 16);
+		items[#items + 1] = item;
+		item:EnableMouse(true);
+		item:RegisterForClicks("LeftButtonUp");
+		local hover = Rounded(item, "BACKGROUND", {0.980, 0.940, 0.820}, 1);
+		hover:SetAllPoints(true);
+		hover:SetAlpha(0);
+		item:SetScript("OnEnter", function()
+			hover:SetAlpha(0.22);
+		end);
+		item:SetScript("OnLeave", function()
+			hover:SetAlpha(0);
+		end);
+		item:SetScript("OnClick", onClick);
+		if txt:GetWidth() + 32 > maxW then
+			maxW = txt:GetWidth() + 32;
+		end
+		y = y + h + 4;
+	end
+	-- 「无」固定顶部：选了它，重逢不放音效
+	addMenuItem("无", true, function()
+		onPick("NONE");
+		soundMenuFrame:Hide();
+	end);
 	for _, key in ipairs(CollectAlertSounds()) do
 		local h = math.max(math.floor(22 * menuK + 0.5), db.fontSize + 10);
 		local item = CreateFrame("Button", nil, soundMenuFrame);
@@ -1751,7 +1746,7 @@ local function CreateUI()
 	soundAudBtn:SetPoint("TOP", soundRow, "TOP", 0, 0);
 	soundAudBtn:SetPoint("BOTTOM", soundRow, "BOTTOM", 0, 0);
 	RegText(soundAudBtn.label, baseFontSize);
-	local soundSelBtn = CreateStyledButton(settingsPanel, db.soundKey or "RAID_WARNING", false, 150, nil, 22);
+	local soundSelBtn = CreateStyledButton(settingsPanel, db.soundKey == "NONE" and "无" or (db.soundKey or "RAID_WARNING"), false, 150, nil, 22);
 	soundSelBtn:SetPoint("LEFT", soundLabel, "RIGHT", 8, 0);
 	soundSelBtn:SetPoint("RIGHT", soundAudBtn, "LEFT", -8, 0);
 	soundSelBtn:SetPoint("TOP", soundRow, "TOP", 0, 0);
@@ -1760,7 +1755,7 @@ local function CreateUI()
 	soundSelBtn:SetScript("OnClick", function()
 		TargetList_OpenSoundMenu(soundSelBtn, function(key)
 			db.soundKey = key;
-			soundSelBtn:SetText(key);
+			soundSelBtn:SetText(key == "NONE" and "无" or key);
 		end);
 	end);
 	soundAudBtn:SetScript("OnClick", PlayAlertSound);
@@ -2327,58 +2322,7 @@ local function CreateUI()
 		LayoutPanel();
 	end);
 
-	-- 命中横幅：贴着系统目标头像框；暴雪风——深色半透明底、细金边、奶白大字。
-	-- 位置可拖动（/tlist banner 设置模式），拖过就记住
-	local holder = CreateFrame("Frame", nil, UIParent);
-	holder:SetSize(340, 34);
-	if db.alertUi then
-		holder:SetPoint(db.alertUi.point, UIParent, db.alertUi.relPoint, db.alertUi.x, db.alertUi.y);
-	elseif TargetFrame then
-		holder:SetPoint("TOPLEFT", TargetFrame, "TOPRIGHT", 14, -36);
-	else
-		holder:SetPoint("TOP", UIParent, "TOP", 0, -170);
-	end
-	holder:SetFrameStrata("TOOLTIP");
-	holder:SetMovable(true);
-	holder:RegisterForDrag("LeftButton");
-	holder:SetScript("OnDragStart", function(h)
-		h:StartMoving();
-	end);
-	holder:SetScript("OnDragStop", function(h)
-		h:StopMovingOrSizing();
-		local point, _, relPoint, x, y = h:GetPoint(1);
-		db.alertUi = { point = point, relPoint = relPoint, x = x, y = y };
-	end);
-	holder:EnableMouse(true);
-	-- 右键横幅退出设置模式（注意：这个客户端 Frame 上没有 RegisterForClicks，只有按钮有，
-	-- 普通框架用 OnMouseDown 收右键）
-	holder:SetScript("OnMouseDown", function(_, button)
-		if frame.alertEditMode and button == "RightButton" then
-			TargetList_SetBannerEditMode(false);
-		end
-	end);
-	holder:Hide();
-
-	local bannerShadow = holder:CreateTexture(nil, "BACKGROUND");
-	bannerShadow:SetTexture(MEDIA .. "Shadow.png");
-	bannerShadow:SetPoint("TOPLEFT", holder, "TOPLEFT", -4, 2);
-	bannerShadow:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 4, -8);
-	bannerShadow:SetVertexColor(0, 0, 0, 0.6);
-
-	local bannerBg = {0.050, 0.050, 0.070};
-	Rounded(holder, "BORDER", bannerBg, 0.85):SetAllPoints(true);
-	local bannerBorder = RoundedBorder(holder, "OVERLAY", {0.850, 0.680, 0.330}, 0.90);
-	bannerBorder:SetAllPoints(true);
-
-	local text = holder:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge");
-	text:SetAllPoints(true);
-	text:SetJustifyH("CENTER");
-	text:SetTextColor(1, 0.96, 0.85);
-
-	frame.alertHolder = holder;
-	frame.alertText = text;
-	frame.alertBorder = bannerBorder;
-
+	-- 宽横幅提示已按需求移除：重逢 = 音效（可选"无"）+ 胶囊数字 + 聊天行，足够
 
 	-- 胶囊：附近故人数量的实时小指示器；点一下展开主窗口，可拖动、位置记忆
 	local pill = CreateFrame("Button", "TargetListPill", UIParent, "InsecureActionButtonTemplate");
@@ -2744,28 +2688,6 @@ function TargetList_OpenNoteEditor(name)
 	frame.editorEdit:SetFocus();
 end
 
--- 横幅设置模式：常显 + 绿边 + 可拖动，右键横幅或再输一次命令完成
-function TargetList_SetBannerEditMode(on)
-	if not frame or not frame.alertHolder then
-		return;
-	end
-	frame.alertEditMode = on;
-	if on then
-		if alertTimer then
-			alertTimer:Cancel();
-			alertTimer = nil;
-		end
-		frame.alertText:SetText("拖动调整位置；右键横幅或再输 /tlist banner 完成");
-		frame.alertBorder:SetVertexColor(0.300, 0.800, 0.400, 0.95);
-		frame.alertHolder:Show();
-		print("|cff7fff7f[江湖录]|r 横幅设置模式：拖到想要的位置，右键横幅或再输 /tlist banner 完成。");
-	else
-		frame.alertBorder:SetVertexColor(0.850, 0.680, 0.330, 0.90);
-		frame.alertHolder:Hide();
-		print("|cff7fff7f[江湖录]|r 横幅位置已保存。");
-	end
-end
-
 ------------------------------------------------------------------------
 -- 事件：初始化 + 目标变化时查名录
 ------------------------------------------------------------------------
@@ -2836,7 +2758,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 			end
 		end
 	elseif event == "UPDATE_MOUSEOVER_UNIT" then
-		-- 悬停同点名：只提示，不进名单
+		-- 悬停：诊断模式下打印名字/秘密值/匹配结果（正常模式不产生任何提示）
 		if db and frame then
 			local name = MatchListedName(UnitName("mouseover"));
 			if frame.debugUntil and GetTime() < frame.debugUntil then
@@ -2850,9 +2772,6 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 				end
 				print(("|cff7f7f7f[江湖录·诊断]|r 悬停：名字=%s/%s 秘密值=%s 匹配=%s"):format(
 					tostring(first), tostring(second), sv, tostring(name)));
-			end
-			if name then
-				TargetList_Greet(name);
 			end
 		end
 	elseif event == "NAME_PLATE_UNIT_REMOVED" then
@@ -2948,8 +2867,6 @@ SlashCmdList["TARGETLIST"] = function(msg)
 		else
 			print("|cffffd100[江湖录]|r 界面未就绪或正在战斗中，脱战后重试 /tlist test。");
 		end
-	elseif cmd == "banner" then
-		TargetList_SetBannerEditMode(not frame.alertEditMode);
 	elseif cmd == "bind" and rest ~= "" then
 		local key = strupper(rest);
 		if _G["TargetListScanButton"] and SetBindingClick(key, "TargetListScanButton", "LeftButton") then
