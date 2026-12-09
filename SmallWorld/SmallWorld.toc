@@ -2,7 +2,7 @@
 ## Title: 江湖录 |cff7fff7fSmall World|r
 ## Notes: 行走江湖，恩怨分明。录入故人姓名，扫描寻访，狭路相逢即有提示。/smallworld 打开名录（设置页可切 English）
 ## Author: liuyang
-## Version: 1.62.0
+## Version: 1.64.1
 ## SavedVariables: SmallWorldDB
 
 SmallWorld.lua

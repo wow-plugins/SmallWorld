@@ -502,6 +502,11 @@ function SmallWorld_AddCurrentTarget()
 		Msg("ff2020", "没有选中目标，或目标名字不可读。", "No target selected, or its name is unreadable.");
 		return;
 	end
+	-- 只支持玩家：目标是 NPC 时拒绝录入
+	if UnitIsPlayer and not UnitIsPlayer("target") then
+		Msg("ffd100", "只记录玩家，NPC 不再支持。", "Players only - NPCs are no longer tracked.");
+		return;
+	end
 	SmallWorld_AddName(name);
 end
 
@@ -1166,7 +1171,7 @@ function SmallWorld_RefreshSubTabs()
 		filterReset = true;
 	end
 	local wasShown = frame.subTabBar:IsShown();
-	frame.subTabBar:SetShown(frame.activePage ~= "settings" and #order > 0);
+	frame.subTabBar:SetShown(frame.activePage ~= "settings" and not frame.compact and #order > 0); -- 简洁模式：纯名单，标签页签一并隐藏
 	if wasShown ~= frame.subTabBar:IsShown() and not InCombatLockdown() then
 		LayoutPanel(); -- 子页签行出现/消失，名单区要跟着挪
 	end
@@ -1354,7 +1359,7 @@ function SmallWorld_OpenSoundMenu(anchor, onPick)
 		txt:SetPoint("LEFT", 8, 0);
 		txt:SetJustifyH("LEFT");
 		txt:SetText(label);
-		txt:SetTextColor(unpack(dim and BROWN_FAINT or BROWN));
+		txt:SetTextColor(unpack(dim and BROWN_FAINT or IVORY)); -- 「无」保留弱化，其余亮字
 		SetListFont(txt);
 		item:SetFontString(txt);
 		item:SetWidth(txt:GetWidth() + 16);
@@ -1390,7 +1395,7 @@ function SmallWorld_OpenSoundMenu(anchor, onPick)
 		txt:SetPoint("LEFT", 8, 0);
 		txt:SetJustifyH("LEFT");
 		txt:SetText(key);
-		txt:SetTextColor(unpack(BROWN));
+		txt:SetTextColor(unpack(IVORY)); -- 近黑弹层上的选项用亮字（深棕几乎看不见）
 		SetListFont(txt);
 		item:SetFontString(txt);
 		item:SetWidth(txt:GetWidth() + 16);
@@ -1471,7 +1476,7 @@ function SmallWorld_OpenChoiceMenu(anchor, entries, onPick)
 		txt:SetPoint("LEFT", 8, 0);
 		txt:SetJustifyH("LEFT");
 		txt:SetText(entry.label);
-		txt:SetTextColor(unpack(BROWN));
+		txt:SetTextColor(unpack(IVORY)); -- 近黑弹层上的选项用亮字
 		SetListFont(txt);
 		item:SetFontString(txt);
 		item:SetWidth(txt:GetWidth() + 16);
@@ -1532,7 +1537,7 @@ function SmallWorld_ApplyFilter()
 	if frame.compact then
 		frame.countText:SetText(tostring(isFound and shown or #db.names)); -- 简洁模式：只显示数字
 	else
-		frame.countText:SetText(isFound and T("在附近 %d 人", "%d nearby"):format(shown) or T("共 %d 人", "%d in total"):format(#db.names));
+		frame.countText:SetText(isFound and T("附近 %d 人", "%d nearby"):format(shown) or T("共 %d 人", "%d in total"):format(#db.names));
 	end
 	frame.emptyText:SetShown(isFound and shown == 0);
 	SetButtonPrimary(frame.tabAll, not isFound);
@@ -1744,9 +1749,9 @@ local function CreateUI()
 	frame.menuBar = menuBar;
 	frame.activePage = "list";
 
-	-- 设置面板：字号区 + 标签管理区 + 音效/语言行（中间分隔线，互斥显示于名单内容）
+	-- 设置面板：字号/语言行 + 标签管理区 + 音效行（中间分隔线，互斥显示于名单内容）
 	local settingsPanel = CreateFrame("Frame", nil, frame);
-	settingsPanel:SetSize(frame:GetWidth() - 52, 300);
+	settingsPanel:SetSize(frame:GetWidth() - 52, 270);
 	settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", 52, -56);
 	settingsPanel:Hide(); -- 首次加载只显示名单；点左侧「设置」才出现（否则两页内容叠在一起）
 	frame.settingsPanel = settingsPanel;
@@ -1775,6 +1780,46 @@ local function CreateUI()
 	RegButton(settingsPlus, 26, 26);
 	RegText(settingsPlus.label, baseFontSize);
 
+	-- 语言：紧跟在「+」后面，与缩放同一行；LEFT 链自动垂直居中
+	local langLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	langLabel:SetPoint("LEFT", settingsPlus, "RIGHT", 20, 0);
+	langLabel:SetTextColor(unpack(BROWN_DIM));
+	RegLocale(langLabel, "语言", "Language");
+	RegText(langLabel, baseFontSize);
+	local langSelBtn = CreateStyledButton(settingsPanel, "", false, 100, nil, 22);
+	langSelBtn:SetPoint("LEFT", langLabel, "RIGHT", 8, 0);
+	RegButton(langSelBtn, 100, 22);
+	RegText(langSelBtn.label, baseFontSize);
+	local function LangModeLabel(mode)
+		if mode == "zh" then
+			return "中文";
+		elseif mode == "en" then
+			return "English";
+		end
+		return T("跟随客户端", "Follow client");
+	end
+	local function CurrentLangMode()
+		return (db.locale == "zh" or db.locale == "en") and db.locale or nil;
+	end
+	langSelBtn:SetText(LangModeLabel(CurrentLangMode()));
+	langSelBtn:SetScript("OnClick", function()
+		SmallWorld_OpenChoiceMenu(langSelBtn, {
+			{ label = T("跟随客户端", "Follow client"), value = "auto" },
+			{ label = "中文", value = "zh" },
+			{ label = "English", value = "en" },
+		}, function(value)
+			if value == "auto" then
+				db.locale = nil; -- 不能写 (value=="auto") and nil or value——恒不等于 nil
+			else
+				db.locale = value;
+			end
+			langSelBtn:SetText(LangModeLabel(CurrentLangMode()));
+			frame.ApplyLocale();
+		end);
+	end);
+	frame.langSelBtn = langSelBtn;
+	frame.langLabel = langLabel;
+
 	-- 分隔线：字号区和标签管理区之间
 	local settingsSep = settingsPanel:CreateTexture(nil, "OVERLAY");
 	settingsSep:SetColorTexture(LIGHTBROWN[1], LIGHTBROWN[2], LIGHTBROWN[3], 0.45);
@@ -1782,16 +1827,55 @@ local function CreateUI()
 	settingsSep:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -46);
 	settingsSep:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
 
+	-- 设置内容：重逢音效行（上移：缩放行之下、标签管理区之上）
+	local soundRow = CreateFrame("Frame", nil, settingsPanel);
+	soundRow:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -52);
+	soundRow:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
+	soundRow:SetHeight(24);
+	RegButton(soundRow, 1, 24); -- 高度随字号；宽度被 RIGHT 锚点接管，SetSize 的宽度不生效
+	-- 分隔线：重逢音效行与标签管理区之间
+	local soundSep = settingsPanel:CreateTexture(nil, "OVERLAY");
+	soundSep:SetColorTexture(LIGHTBROWN[1], LIGHTBROWN[2], LIGHTBROWN[3], 0.45);
+	soundSep:SetHeight(1);
+	soundSep:SetPoint("TOPLEFT", soundRow, "BOTTOMLEFT", 0, -4);
+	soundSep:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
+	local soundLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
+	soundLabel:SetPoint("LEFT", soundRow, "LEFT", 0, 0);
+	soundLabel:SetTextColor(unpack(BROWN_DIM));
+	RegLocale(soundLabel, "重逢音效", "Reunion sound");
+	RegText(soundLabel, baseFontSize);
+	-- 试听贴行右缘、选择器吃掉中间全部剩余宽度：长名字（如 ALARM_CLOCK_WARNING）不外溢
+	local soundAudBtn = CreateStyledButton(settingsPanel, T("试听", "Play"), false, 44, nil, 22);
+	soundAudBtn:SetPoint("RIGHT", soundRow, "RIGHT", 0, 0);
+	soundAudBtn:SetPoint("TOP", soundRow, "TOP", 0, 0);
+	soundAudBtn:SetPoint("BOTTOM", soundRow, "BOTTOM", 0, 0);
+	RegText(soundAudBtn.label, baseFontSize);
+	RegLocale(soundAudBtn, "试听", "Play");
+	local soundSelBtn = CreateStyledButton(settingsPanel, db.soundKey == "NONE" and T("无", "None") or (db.soundKey or "RAID_WARNING"), false, 150, nil, 22);
+	soundSelBtn:SetPoint("LEFT", soundLabel, "RIGHT", 8, 0);
+	soundSelBtn:SetPoint("RIGHT", soundAudBtn, "LEFT", -8, 0);
+	soundSelBtn:SetPoint("TOP", soundRow, "TOP", 0, 0);
+	soundSelBtn:SetPoint("BOTTOM", soundRow, "BOTTOM", 0, 0);
+	RegText(soundSelBtn.label, baseFontSize);
+	soundSelBtn:SetScript("OnClick", function()
+		SmallWorld_OpenSoundMenu(soundSelBtn, function(key)
+			db.soundKey = key;
+			soundSelBtn:SetText(key == "NONE" and T("无", "None") or key);
+		end);
+	end);
+	soundAudBtn:SetScript("OnClick", PlayAlertSound);
+	frame.soundSelBtn = soundSelBtn;
+
 	-- 设置内容：标签管理（参考游戏宏界面：上面列表点选，下面编辑名字/颜色）
 	local tagMgrLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	tagMgrLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -62);
+	tagMgrLabel:SetPoint("TOPLEFT", soundSep, "BOTTOMLEFT", 0, -12); -- 与缩放/重逢音效左对齐（分隔线左缘即 x=10）
 	tagMgrLabel:SetTextColor(unpack(BROWN_DIM));
-	RegLocale(tagMgrLabel, "标签管理（点标签编辑，或新建）", "Tags (click to edit, or add new)");
+	RegLocale(tagMgrLabel, "标签管理", "Tags");
 	RegText(tagMgrLabel, baseFontSize);
 	-- 标签列表：分页容器（每页 10 条、一行两列），不用滚动
 	local tagListChild = CreateFrame("Frame", nil, settingsPanel);
 	tagListChild:SetSize(300, 100);
-	tagListChild:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -84);
+	tagListChild:SetPoint("TOPLEFT", tagMgrLabel, "BOTTOMLEFT", 0, -28);
 	frame.tagListChild = tagListChild;
 
 	-- 编辑行：色块（点开暴雪取色器）+ 名字输入框 + 保存 / 新建
@@ -1842,7 +1926,7 @@ local function CreateUI()
 	RegText(tagEditInput, baseFontSize);
 	frame.tagEditInput = tagEditInput;
 	local tagSaveBtn = CreateStyledButton(settingsPanel, T("保存", "Save"), false, 44, nil, 22);
-	tagSaveBtn:SetPoint("LEFT", tagEditInput, "RIGHT", 6, 0);
+	tagSaveBtn:SetPoint("LEFT", tagMgrLabel, "RIGHT", 12, 0); -- 与「标签管理」标题同一行
 	-- 翻页：上一页 / 页码 / 下一页，放在保存右侧
 	local tagPrevBtn = CreateStyledButton(settingsPanel, T("上一页", "Prev"), false, 46, nil, 22);
 	tagPrevBtn:SetPoint("LEFT", tagSaveBtn, "RIGHT", 6, 0);
@@ -1865,98 +1949,14 @@ local function CreateUI()
 	frame.tagNextBtn = tagNextBtn;
 	frame.tagPageText = tagPageText;
 
-	-- 重逢音效：从客户端 SOUNDKIT 的提示类音效里选（点选择器弹列表，点条目即选中并试听）
-	-- 分隔线：跟标签管理区隔开（锚在编辑行色块下方，编辑行挪它也跟着挪）
-	local soundSep = settingsPanel:CreateTexture(nil, "OVERLAY");
-	soundSep:SetColorTexture(LIGHTBROWN[1], LIGHTBROWN[2], LIGHTBROWN[3], 0.45);
-	soundSep:SetHeight(1);
-	soundSep:SetPoint("TOPLEFT", tagEditSwatch, "BOTTOMLEFT", 0, -6);
-	soundSep:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
-	-- 音效行容器：文字/选择器/试听都以这一行的垂直中线对齐（行高随字号缩放）
-	local soundRow = CreateFrame("Frame", nil, settingsPanel);
-	soundRow:SetPoint("TOPLEFT", tagEditSwatch, "BOTTOMLEFT", 0, -14);
-	soundRow:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
-	soundRow:SetHeight(24);
-	RegButton(soundRow, 1, 24); -- 高度随字号；宽度被 RIGHT 锚点接管，SetSize 的宽度不生效
-	local soundLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	soundLabel:SetPoint("LEFT", soundRow, "LEFT", 0, 0);
-	soundLabel:SetTextColor(unpack(BROWN_DIM));
-	RegLocale(soundLabel, "重逢音效", "Reunion sound");
-	RegText(soundLabel, baseFontSize);
-	-- 试听贴行右缘、选择器吃掉中间全部剩余宽度：长名字（如 ALARM_CLOCK_WARNING）不外溢
-	local soundAudBtn = CreateStyledButton(settingsPanel, T("试听", "Play"), false, 44, nil, 22);
-	soundAudBtn:SetPoint("RIGHT", soundRow, "RIGHT", 0, 0);
-	soundAudBtn:SetPoint("TOP", soundRow, "TOP", 0, 0);
-	soundAudBtn:SetPoint("BOTTOM", soundRow, "BOTTOM", 0, 0);
-	RegText(soundAudBtn.label, baseFontSize);
-	RegLocale(soundAudBtn, "试听", "Play");
-	local soundSelBtn = CreateStyledButton(settingsPanel, db.soundKey == "NONE" and T("无", "None") or (db.soundKey or "RAID_WARNING"), false, 150, nil, 22);
-	soundSelBtn:SetPoint("LEFT", soundLabel, "RIGHT", 8, 0);
-	soundSelBtn:SetPoint("RIGHT", soundAudBtn, "LEFT", -8, 0);
-	soundSelBtn:SetPoint("TOP", soundRow, "TOP", 0, 0);
-	soundSelBtn:SetPoint("BOTTOM", soundRow, "BOTTOM", 0, 0);
-	RegText(soundSelBtn.label, baseFontSize);
-	soundSelBtn:SetScript("OnClick", function()
-		SmallWorld_OpenSoundMenu(soundSelBtn, function(key)
-			db.soundKey = key;
-			soundSelBtn:SetText(key == "NONE" and T("无", "None") or key);
-		end);
-	end);
-	soundAudBtn:SetScript("OnClick", PlayAlertSound);
-	frame.soundSelBtn = soundSelBtn;
-	frame.tagSaveBtn = tagSaveBtn;
-	frame.tagNewBtn = tagNewBtn;
-
-	-- 语言行：跟音效行同构（文字在左，选择器吃剩余宽度），中文 / English / 跟随客户端
-	local langSep = settingsPanel:CreateTexture(nil, "OVERLAY");
-	langSep:SetColorTexture(LIGHTBROWN[1], LIGHTBROWN[2], LIGHTBROWN[3], 0.45);
-	langSep:SetHeight(1);
-	langSep:SetPoint("TOPLEFT", soundRow, "BOTTOMLEFT", 0, -6);
-	langSep:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
-	local langRow = CreateFrame("Frame", nil, settingsPanel);
-	langRow:SetPoint("TOPLEFT", soundRow, "BOTTOMLEFT", 0, -14);
-	langRow:SetPoint("RIGHT", settingsPanel, "RIGHT", -10, 0);
-	langRow:SetHeight(24);
-	RegButton(langRow, 1, 24); -- 高度随字号（宽度被 RIGHT 锚点接管）
-	local langLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight");
-	langLabel:SetPoint("LEFT", langRow, "LEFT", 0, 0);
-	langLabel:SetTextColor(unpack(BROWN_DIM));
-	RegLocale(langLabel, "语言", "Language");
-	RegText(langLabel, baseFontSize);
-	local langSelBtn = CreateStyledButton(settingsPanel, "", false, 120, nil, 22);
-	langSelBtn:SetPoint("LEFT", langLabel, "RIGHT", 8, 0);
-	langSelBtn:SetPoint("RIGHT", langRow, "RIGHT", 0, 0);
-	langSelBtn:SetPoint("TOP", langRow, "TOP", 0, 0);
-	langSelBtn:SetPoint("BOTTOM", langRow, "BOTTOM", 0, 0);
-	RegText(langSelBtn.label, baseFontSize);
-	local function LangModeLabel(mode)
-		if mode == "zh" then
-			return "中文";
-		elseif mode == "en" then
-			return "English";
-		end
-		return T("跟随客户端", "Follow client");
+	-- 语言/重逢音效两个选择器统一亮色文字（默认米黄在羊皮纸上偏暗，用户看不清）
+	local function BrightenSelector(btn)
+		btn.labelRest = IVORY;
+		btn.labelHover = {1.0, 0.98, 0.92};
+		btn.label:SetTextColor(unpack(IVORY));
 	end
-	local function CurrentLangMode()
-		return (db.locale == "zh" or db.locale == "en") and db.locale or nil;
-	end
-	langSelBtn:SetText(LangModeLabel(CurrentLangMode()));
-	langSelBtn:SetScript("OnClick", function()
-		SmallWorld_OpenChoiceMenu(langSelBtn, {
-			{ label = T("跟随客户端", "Follow client"), value = "auto" },
-			{ label = "中文", value = "zh" },
-			{ label = "English", value = "en" },
-		}, function(value)
-			if value == "auto" then
-				db.locale = nil; -- 不能写 (value=="auto") and nil or value——恒不等于 nil
-			else
-				db.locale = value;
-			end
-			langSelBtn:SetText(LangModeLabel(CurrentLangMode()));
-			frame.ApplyLocale();
-		end);
-	end);
-	frame.langSelBtn = langSelBtn;
+	BrightenSelector(soundSelBtn);
+	BrightenSelector(langSelBtn);
 
 	-- 列表行：点行选中进编辑器；删除两段确认（同名单：删除 → 确认红，鼠标移开复原）
 	local selectedTag; -- 正在编辑的标签名（nil = 新建）
@@ -2070,8 +2070,8 @@ local function CreateUI()
 		end
 		tagListChild:SetHeight(5 * pitch);
 		-- 编辑行锚在列表块下方（块高随字号/行距变），其余控件 LEFT 链在色块上会跟着走
-		tagEditSwatch:ClearAllPoints();
-		tagEditSwatch:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 10, -(84 + 5 * pitch + 10));
+		tagEditSwatch:ClearAllPoints(); -- 必须先清旧锚：否则首次创建时的 -188 静态锚仍然生效，色块/输入框不动
+		tagEditSwatch:SetPoint("TOPLEFT", tagMgrLabel, "BOTTOMLEFT", 0, -(28 + 5 * pitch + 10)); -- 跟随标题行，列表下方留 10px
 		tagPageText:SetText(("%d/%d"):format(tagListPage, totalPages));
 	end;
 	frame.RefreshTagList = RefreshTagList;
@@ -2195,7 +2195,7 @@ local function CreateUI()
 
 	-- 视图页签：常显。"在附近"是安全按钮——点它 = 完整寻访一次（收尾统一由 FinishScan 切视图）；
 	-- "全部"只是普通的显示切换
-	local tabFound = CreateStyledButton(frame, T("在附近", "Nearby"), false, 76, "SmallWorldFoundTab");
+	local tabFound = CreateStyledButton(frame, T("附近", "Nearby"), false, 76, "SmallWorldFoundTab");
 	tabFound:SetAttribute("type", "macro");
 	tabFound:SetAttribute("macrotext", "");
 	tabFound:RegisterForClicks("AnyUp");
@@ -2221,7 +2221,7 @@ local function CreateUI()
 	RegText(tabFound.label, baseFontSize);
 	RegButton(tabAll, 56, 26);
 	RegText(tabAll.label, baseFontSize);
-	RegLocale(tabFound, "在附近", "Nearby");
+	RegLocale(tabFound, "附近", "Nearby");
 	RegLocale(tabAll, "全部", "All");
 
 	-- 标签过滤子页签行：动态生成（有标签才显示），行内点击过滤名单
@@ -2540,7 +2540,7 @@ local function CreateUI()
 	else
 		pill:SetPoint("TOP", UIParent, "TOP", 0, -120);
 	end
-	pill:SetFrameStrata("HIGH");
+	pill:SetFrameStrata("MEDIUM"); -- 让位：所有菜单/弹窗/主窗口（DIALOG 及以上）都在胶囊之上，胶囊只盖住世界画面
 	pill:SetMovable(true);
 	pill:RegisterForDrag("LeftButton");
 	pill:RegisterForClicks("LeftButtonUp");
@@ -2618,8 +2618,8 @@ LayoutPanel = function()
 	local bottomPad = math.floor(26 * k + 0.5); -- 羊皮纸边框装饰约占 15px，留够才不压边
 	local w = frame:GetWidth();
 
-	-- 内容列起点：给左侧菜单栏让出一条竖带
-	local contentX = pad + math.floor(56 * k + 0.5);
+	-- 内容列起点：给左侧菜单栏让出一条竖带（简洁模式菜单栏隐藏，内容直接贴左，名单更宽）
+	local contentX = pad + (frame.compact and 0 or math.floor(56 * k + 0.5));
 
 	-- 左侧菜单栏：标题行以下贴左缘整列
 	frame.menuBar:ClearAllPoints();
@@ -2674,7 +2674,7 @@ LayoutPanel = function()
 		frame.settingsPanel:ClearAllPoints();
 		frame.settingsPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", contentX, -(topH + gap));
 		frame.settingsPanel:SetWidth(math.max(w - contentX - pad, 100));
-		frame.settingsPanel:SetHeight(math.floor(300 * k + 0.5)); -- 高度也随字号，标签列表/编辑器/音效/语言行按比例排
+		frame.settingsPanel:SetHeight(math.floor(270 * k + 0.5)); -- 高度也随字号，标签列表/编辑器/音效行按比例排
 	end
 
 	-- 底部固定区：收起在右（简洁按钮在它右边）、人数挂在收起左侧。注意底边锚点的 y 正数
@@ -2704,10 +2704,13 @@ end
 -- 小地图按钮：左键开关名录，拖动绕小地图移动，位置记忆
 ------------------------------------------------------------------------
 
-local MINIMAP_RADIUS = 84;
+-- 与其他插件一致：按钮 30x30，中心压在小地图圆环上（半径 = 地图宽的一半 + 10）
+local function MinimapRadius()
+	return ((Minimap and Minimap.GetWidth and Minimap:GetWidth() or 140) / 2) + 10;
+end
 
 local function PlaceMinimapButton(btn, angle)
-	btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * MINIMAP_RADIUS, math.sin(angle) * MINIMAP_RADIUS);
+	btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * MinimapRadius(), math.sin(angle) * MinimapRadius());
 end
 
 local function CreateMinimapButton()
@@ -2718,7 +2721,7 @@ local function CreateMinimapButton()
 	local btn = CreateFrame("Button", "SmallWorldMinimapButton", Minimap);
 	btn:SetFrameStrata("MEDIUM");
 	btn:SetFrameLevel(8);
-	btn:SetSize(36, 36);
+	btn:SetSize(30, 30);
 	btn:EnableMouse(true);
 
 	local bgTex = btn:CreateTexture(nil, "BACKGROUND");
@@ -2874,7 +2877,15 @@ function SmallWorld_SetRowTagNamed(name, tagName)
 end
 
 -- 简洁模式的显隐：加当前目标在窄窗里放不下，暂隐（设置页本来就隐藏）
+-- 简洁模式同时隐藏左侧菜单栏：空间全给名单，页面锁在「名单」，点「详细」恢复菜单
 function SmallWorld_ApplyCompact()
+	if frame and frame.compact and frame.tagFilter then
+		frame.tagFilter = nil; -- 标签页签在简洁下不显示，别留看不见的过滤条件
+		SmallWorld_ApplyFilter();
+	end
+	if frame and frame.menuBar then
+		frame.menuBar:SetShown(not frame.compact);
+	end
 	if frame and frame.addCur then
 		frame.addCur:SetShown(frame.activePage ~= "settings" and not frame.compact);
 	end
@@ -2886,6 +2897,9 @@ end
 -- 页签切换：名单 / 设置
 function SmallWorld_SwitchPage()
 	if not frame or not frame.settingsPanel then return end
+	if frame.compact then
+		return; -- 简洁模式锁定名单页：侧菜单已隐藏，点「详细」退出简洁后再换页
+	end
 	local isSettings = frame.activePage == "settings";
 	-- 名单内容控件
 	if frame.inputWrap then frame.inputWrap:SetShown(not isSettings); end
@@ -2896,6 +2910,7 @@ function SmallWorld_SwitchPage()
 	if frame.scrollFrame then frame.scrollFrame:SetShown(not isSettings); end
 	if frame.countText then frame.countText:SetShown(not isSettings); end
 	if frame.collapse then frame.collapse:SetShown(not isSettings); end
+	if frame.compactBtn then frame.compactBtn:SetShown(not isSettings); end -- 简洁开关只在「名单」页
 	if frame.sepLine then frame.sepLine:SetShown(not isSettings); end
 	-- 设置面板
 	if frame.settingsPanel then frame.settingsPanel:SetShown(isSettings); end
@@ -3144,6 +3159,10 @@ if Menu and Menu.ModifyMenu then
 				return;
 			end
 			local unit = contextData.unit;
+			-- 只支持玩家：NPC 的右键菜单不再出现添加项
+			if unit and UnitIsPlayer and not UnitIsPlayer(unit) then
+				return;
+			end
 			local name = (unit and JoinUnitName(unit)) or contextData.name;
 			if not name or name == "" or issecretvalue(name) then
 				return;
