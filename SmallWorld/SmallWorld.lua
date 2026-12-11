@@ -1698,6 +1698,7 @@ local function CreateUI()
 			db.ui = db.ui or {};
 			db.ui.wWide = math.floor(frame.wideW + 0.5);
 			frame:SetWidth(320); -- 最短宽度
+			db.ui.w = math.floor(frame:GetWidth() + 0.5); -- 简洁宽度也存进 db.ui.w：/reload 不走关窗流程，不存会按旧宽窗口尺寸恢复
 			compactBtn:SetText(CompactLabel());
 		else
 			frame:SetWidth(frame.wideW or (db.ui and db.ui.wWide) or 420);
