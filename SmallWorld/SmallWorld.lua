@@ -86,6 +86,7 @@ local PSLICE = 48;      -- 羊皮纸贴图的 9 宫格边距
 local db;
 local baseFontSize = 12; -- 客户端 GameFontHighlight 的字号，读档时取一次；默认字号和行高都以此为基准
 local lookup = {}; -- [大写名字] = true，大小写不敏感的查找表
+local diag = { added = 0, nonplayer = 0, secret = 0, empty = 0 }; -- 诊断计数：只在内存、不存盘，/sw debug 打印
 local rows = {};   -- 当前的名单行 UI
 
 local frame; -- 主窗口（CreateUI 里创建）
@@ -275,37 +276,87 @@ local function NoteDisplayToToken(disp)
 	end));
 end
 
--- 单位的全名；无限服对别的玩家返回"名, 姓"两个值，自己的角色全名合在第一个值里。
--- 注意第二位有时是服务器名而不是姓（social_diary 同款防御），是服务器名就不拼。
--- 名字被客户端加密读不到时返回 nil
-local function JoinUnitName(unit)
-	local first, second = UnitName(unit);
-	if not first or first == "" or issecretvalue(first) then
-		return nil;
+-- 秘密值检测：这台客户端把部分单位的名字做成"秘密值"（如副本里的怪），插件代码
+-- 一旦比较或运算它就立即报错，只能先用 issecretvalue 判断。
+-- issecretvalue 不存在（非 Forever 客户端）= 没有秘密值；调用出错按"读不到"处理——宁可不认，不可报错
+local function IsUnreadable(value)
+	if type(issecretvalue) ~= "function" then
+		return false;
 	end
-	if second and second ~= "" and not issecretvalue(second) then
-		if GetRealmName() and second ~= GetRealmName() then
-			first = first .. " " .. second;
-		end
+	local ok, isSecret = pcall(issecretvalue, value);
+	if not ok then
+		return true;
+	end
+	return isSecret and true or false;
+end
+
+-- 全文件唯一读单位名字的入口，两条规矩顺序不能换：
+--   1. 不是玩家不读（UnitIsPlayer 不受秘密值影响）——副本里怪的名字是秘密值，读了也没法用；
+--   2. UnitName 的两个返回值先过秘密值检测，再交给调用方做任何比较。
+-- 返回：可读的名、姓（或服务器名）；读不到时前两个都是 nil。why = 读不到的原因
+-- （nonplayer / secret / empty），只给诊断用
+local function ReadPlayerName(unit)
+	if not (unit and UnitIsPlayer and UnitIsPlayer(unit)) then
+		diag.nonplayer = diag.nonplayer + 1;
+		return nil, nil, "nonplayer";
+	end
+	local first, second = UnitName(unit);
+	if IsUnreadable(first) or IsUnreadable(second) then
+		diag.secret = diag.secret + 1;
+		return nil, nil, "secret";
+	end
+	if not first or first == "" then
+		diag.empty = diag.empty + 1;
+		return nil, nil, "empty";
+	end
+	return first, second, nil;
+end
+
+-- 拼全名：无限服对别的玩家返回"名, 姓"两个值，自己的角色全名合在第一个值里。
+-- 第二位有时是服务器名而不是姓（social_diary 同款防御），是服务器名就不拼
+local function JoinName(first, second)
+	if not (second and second ~= "") then
+		return first;
+	end
+	local realm = GetRealmName and GetRealmName();
+	if realm and second ~= realm then
+		return first .. " " .. second;
 	end
 	return first;
+end
+
+-- 单位的全名；不是玩家、或名字读不到（秘密值）时返回 nil
+local function JoinUnitName(unit)
+	local first, second = ReadPlayerName(unit);
+	if not first then
+		return nil;
+	end
+	return JoinName(first, second);
 end
 
 local function GetTargetName()
 	return JoinUnitName("target");
 end
 
--- 名字匹配：三层兜底（ForeverGuide 稀有怪检测同款形状防御）。返回名录里的全名或 nil
+-- 外部递来的名字（如右键菜单的 contextData.name）：不是秘密值、是非空字符串才可用
+local function ReadableName(value)
+	if IsUnreadable(value) then
+		return nil;
+	end
+	if type(value) ~= "string" or value == "" then
+		return nil;
+	end
+	return value;
+end
+
+-- 名字匹配：三层兜底（ForeverGuide 稀有怪检测同款形状防御）。返回名录里的全名或 nil。
+-- 入参只允许来自 ReadPlayerName（已过秘密值检测），所以这里可以直接比较
 local function MatchListedName(first, second)
 	if not first or first == "" then
 		return nil;
 	end
-	-- 秘密值守卫：issecretvalue 在部分客户端版本可能不存在（调用 nil 直接报错），先验存在
-	if issecretvalue and issecretvalue(first) then
-		db.secretSkips = (db.secretSkips or 0) + 1;
-		return nil;
-	end
-	if second and second ~= "" and not issecretvalue(second) and not (GetRealmName() and second == GetRealmName()) then
+	local realm = GetRealmName and GetRealmName();
+	if second and second ~= "" and not (realm and second == realm) then
 		local full = first .. " " .. second;
 		return IsOnList(full) and full or nil;
 	end
@@ -357,7 +408,7 @@ local function NamesFromNameplates()
 		local unit = plate.namePlateUnitToken;
 		if type(unit) == "string" and unit ~= "" then
 			total = total + 1;
-			local first, second = UnitName(unit);
+			local first, second = ReadPlayerName(unit); -- 只读玩家：怪的名字是秘密值，不碰
 			local name = MatchListedName(first, second);
 			if name then
 				found[strupper(name)] = name;
@@ -461,7 +512,7 @@ function SmallWorld_AddName(text)
 			for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
 				local unit = plate.namePlateUnitToken;
 				if type(unit) == "string" and unit ~= "" then
-					local matched = MatchListedName(UnitName(unit));
+					local matched = MatchListedName(ReadPlayerName(unit));
 					if matched then
 						SmallWorld_NoteNearby(matched, unit);
 					end
@@ -497,14 +548,14 @@ function SmallWorld_Remove(name)
 end
 
 function SmallWorld_AddCurrentTarget()
+	-- 只支持玩家：目标是 NPC 时拒绝录入。先判类型再读名字——怪的名字可能是秘密值，不读
+	if UnitExists("target") and UnitIsPlayer and not UnitIsPlayer("target") then
+		Msg("ffd100", "只记录玩家，NPC 不再支持。", "Players only - NPCs are no longer tracked.");
+		return;
+	end
 	local name = GetTargetName();
 	if not name then
 		Msg("ff2020", "没有选中目标，或目标名字不可读。", "No target selected, or its name is unreadable.");
-		return;
-	end
-	-- 只支持玩家：目标是 NPC 时拒绝录入
-	if UnitIsPlayer and not UnitIsPlayer("target") then
-		Msg("ffd100", "只记录玩家，NPC 不再支持。", "Players only - NPCs are no longer tracked.");
 		return;
 	end
 	SmallWorld_AddName(name);
@@ -2576,6 +2627,7 @@ local function CreateUI()
 	frame.pillText = pillText;
 	frame.plateNames = {};
 	frame.nearby = {}; -- 进入/离开事件维护的实时集合（upperName -> 显示名）
+	frame.diag = diag; -- 诊断计数的引用（/sw debug 直接读文件级 local，挂一份只为自动化测试能读到）
 
 	ApplyPanelScale();
 	LayoutPanel();
@@ -2987,48 +3039,37 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 	elseif event == "NAME_PLATE_UNIT_ADDED" then
 		-- 进入：查名单 → 记"令牌 -> 名字"映射 → 进"在附近"
 		if db and frame and frame.plateNames and arg1 then
-			local first, second = UnitName(arg1);
+			diag.added = diag.added + 1;
+			local first, second, why = ReadPlayerName(arg1);
 			local name = MatchListedName(first, second);
-			if frame.debugUntil and GetTime() < frame.debugUntil then
-				local sv = "?";
-				if issecretvalue then
-					local ok, r = pcall(issecretvalue, first);
-					sv = ok and tostring(r) or (T("调用出错：", "error: ") .. tostring(r));
-				else
-					sv = T("客户端没有 issecretvalue 这个接口", "issecretvalue missing on this client");
-				end
-				MsgDiag("姓名板 %s 出现：名字=%s/%s 秘密值=%s 匹配=%s", "Plate %s shown: name=%s/%s secret=%s match=%s",
-					tostring(arg1), tostring(first), tostring(second), sv, tostring(name));
+			-- 诊断行（仅 /sw debug 之后 60 秒内）：只打印玩家和读不到的，非玩家不逐条打印——
+			-- 副本里满屏都是怪，逐条打就是刷屏。读不到的只报原因，秘密值本身不碰
+			if frame.debugUntil and GetTime() < frame.debugUntil and why ~= "nonplayer" then
+				local text = first and JoinName(first, second) or T("读不到(%s)", "unreadable(%s)"):format(why);
+				MsgDiag("姓名板 %s 出现：名字=%s 匹配=%s", "Plate %s shown: name=%s match=%s",
+					tostring(arg1), text, tostring(name));
 			end
-			-- 名字可读（非秘密值）就记入令牌表：在名单里记匹配名，不在的记全名。
-			-- 所有姓名板单位都记——录入补扫靠这张表核对"谁此刻在场"
-			local secret = first == nil or (issecretvalue and issecretvalue(first));
-			if not secret then
+			-- 玩家且名字可读才记入令牌表：在名单里记匹配名，不在的记全名。
+			-- 录入补扫靠这张表核对"谁此刻在场"
+			if first then
 				local prev = frame.plateNames[arg1];
 				if prev and strupper(prev) ~= strupper(name or prev) and frame.nearby then
 					frame.nearby[strupper(prev)] = nil; -- 令牌被新单位复用：旧名字离场
 				end
-				frame.plateNames[arg1] = name or ((second and second ~= "" and second ~= (GetRealmName and GetRealmName())) and (first .. " " .. second) or first);
+				frame.plateNames[arg1] = name or JoinName(first, second);
 				if name then
 					SmallWorld_NoteNearby(name, arg1);
 				end
 			end
 		end
 	elseif event == "UPDATE_MOUSEOVER_UNIT" then
-		-- 悬停：诊断模式下打印名字/秘密值/匹配结果（正常模式不产生任何提示）
-		if db and frame then
-			local name = MatchListedName(UnitName("mouseover"));
-			if frame.debugUntil and GetTime() < frame.debugUntil then
-				local first, second = UnitName("mouseover");
-				local sv = "?";
-				if issecretvalue then
-					local ok, r = pcall(issecretvalue, first);
-					sv = ok and tostring(r) or (T("调用出错：", "error: ") .. tostring(r));
-				else
-					sv = T("客户端没有 issecretvalue 这个接口", "issecretvalue missing on this client");
-				end
-				MsgDiag("悬停：名字=%s/%s 秘密值=%s 匹配=%s", "Hover: name=%s/%s secret=%s match=%s",
-					tostring(first), tostring(second), sv, tostring(name));
+		-- 悬停：仅诊断模式下读一次名字并打印匹配结果（正常模式不读、不产生任何提示）；非玩家不打印
+		if db and frame and frame.debugUntil and GetTime() < frame.debugUntil then
+			local first, second, why = ReadPlayerName("mouseover");
+			if why ~= "nonplayer" then
+				local name = MatchListedName(first, second);
+				local text = first and JoinName(first, second) or T("读不到(%s)", "unreadable(%s)"):format(why);
+				MsgDiag("悬停：名字=%s 匹配=%s", "Hover: name=%s match=%s", text, tostring(name));
 			end
 		end
 	elseif event == "NAME_PLATE_UNIT_REMOVED" then
@@ -3101,18 +3142,68 @@ SlashCmdList["SMALLWORLD"] = function(msg)
 	elseif cmd == "scan" then
 		SmallWorld_Scan();
 	elseif cmd == "debug" then
+		-- 排错日志：一条命令把寻访链路的现状打全，截图即可定位。全部只读，不改任何状态。
+		-- 统计要排在"姓名板快照"前面打印：快照本身会调 ReadPlayerName，会改动统计
+		local version = "?";
+		if GetAddOnMetadata then
+			local okV, v = pcall(GetAddOnMetadata, ADDON_NAME, "Version");
+			if okV and type(v) == "string" then
+				version = v;
+			end
+		end
+		local okZ, _, kind = pcall(IsInInstance);
+		local place = okZ and T("副本类型 %s", "instance type %s"):format(tostring(kind or "none")) or T("副本类型未知", "instance type unknown");
+		Msg("ffd100", "版本 %s；位置：%s（%s，none = 野外）", "Version %s; zone: %s (%s, none = outdoors)",
+			version, (GetMinimapZoneText and GetMinimapZoneText()) or "?", place);
 		if GetScreenWidth then
 			Msg("ffd100", "屏幕=%dx%d 窗口宽度上限=%d（80%%）", "Screen=%dx%d, max window width=%d (80%%)", GetScreenWidth(), GetScreenHeight and GetScreenHeight() or 0, frame and frame.maxWindowWidth or 0);
 		end
-		Msg("ffd100", "issecretvalue 接口：%s；本轮因秘密值跳过的匹配 %d 次", "issecretvalue: %s; matches skipped for secret values: %d",
-			issecretvalue and T("存在", "exists") or T("不存在", "missing"), db and db.secretSkips or 0);
-		Msg("ffd100", "友方姓名板开关 nameplateShowFriends=%s（应为 1，不是 1 则友方 NPC 没有姓名板）", "nameplateShowFriends=%s (should be 1; friendly NPCs get no plates otherwise)",
+		local nearbyCount = 0;
+		for _ in pairs((frame and frame.nearby) or {}) do
+			nearbyCount = nearbyCount + 1;
+		end
+		Msg("ffd100", "名录 %d 人；附近 %d 人", "%d on the list; %d nearby", db and #db.names or 0, nearbyCount);
+		Msg("ffd100", "本次在线统计：姓名板出现 %d 次——非玩家 %d、名字读不到（秘密值）%d、没有名字 %d",
+			"This session: plates shown %d - non-players %d, unreadable (secret) names %d, no name %d",
+			diag.added, diag.nonplayer, diag.secret, diag.empty);
+		-- 姓名板快照：只读玩家那几块的名字（怪的名字是秘密值，不碰）；明细最多列 8 块
+		local total, noToken, players, readable, lines = 0, 0, 0, 0, {};
+		if C_NamePlate and C_NamePlate.GetNamePlates then
+			for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
+				total = total + 1;
+				local unit = plate.namePlateUnitToken;
+				if not (type(unit) == "string" and unit ~= "") then
+					noToken = noToken + 1;
+				elseif UnitIsPlayer and UnitIsPlayer(unit) then
+					players = players + 1;
+					local first, second, why = ReadPlayerName(unit);
+					if first then
+						readable = readable + 1;
+						if #lines < 8 then
+							lines[#lines + 1] = unit .. " " .. JoinName(first, second) .. (MatchListedName(first, second) and T("〔名录内〕", " [listed]") or "");
+						end
+					elseif #lines < 8 then
+						lines[#lines + 1] = unit .. T(" 读不到(", " unreadable(") .. why .. ")";
+					end
+				end
+			end
+		end
+		Msg("ffd100", "姓名板 %d 块：玩家 %d（名字可读 %d）、无令牌 %d，其余是非玩家", "Nameplates %d: players %d (readable %d), no token %d, the rest are non-players",
+			total, players, readable, noToken);
+		for _, line in ipairs(lines) do
+			Msg("ffd100", "　%s", "  %s", line);
+		end
+		Msg("ffd100", "接口 issecretvalue：%s；友方姓名板开关 nameplateShowFriends=%s（应为 1，不是 1 则友方单位没有姓名板）",
+			"API issecretvalue: %s; nameplateShowFriends=%s (should be 1; friendly units get no plates otherwise)",
+			type(issecretvalue) == "function" and T("存在", "present") or T("不存在", "missing"),
 			tostring(GetCVar and GetCVar("nameplateShowFriends")));
+		local parts = {};
 		for _, cv in ipairs({ "nameplateMaxRange", "nameplateMaxDistance", "nameplateRange", "nameplateOtherTopInset" }) do
 			local ok, v = pcall(GetCVar, cv);
-			Msg("ffd100", "cvar %s = %s", "cvar %s = %s", cv, ok and tostring(v) or T("不存在", "missing"));
+			parts[#parts + 1] = cv .. "=" .. (ok and tostring(v) or T("不存在", "missing"));
 		end
-		frame.debugUntil = (GetTime and GetTime() or 0) + 60; -- 接下来 60 秒，姓名板出现/悬停时打印诊断行
+		Msg("ffd100", "姓名板参数：%s", "Nameplate cvars: %s", table.concat(parts, "  "));
+		frame.debugUntil = (GetTime and GetTime() or 0) + 60; -- 接下来 60 秒，玩家姓名板出现/悬停时打印诊断行
 		Msg("ffd100", "诊断模式 60 秒：现在走到目标附近让它出现在屏幕上，看聊天栏的诊断行。", "Diagnostics on for 60s: walk near a target so its plate shows up, then read the chat lines.");
 	elseif cmd == "test" then
 		-- 诊断：让"在附近"页签改去 /click 一个只会"说话"的测试按钮，判定 /click 串接通道是否可用
@@ -3164,8 +3255,10 @@ if Menu and Menu.ModifyMenu then
 			if unit and UnitIsPlayer and not UnitIsPlayer(unit) then
 				return;
 			end
-			local name = (unit and JoinUnitName(unit)) or contextData.name;
-			if not name or name == "" or issecretvalue(name) then
+			-- 名字在菜单打开时就解析好，回调闭包的是字符串（unit 可能在菜单开着时消失）。
+			-- 读不到（不是玩家/秘密值/空）就不显示
+			local name = (unit and JoinUnitName(unit)) or ReadableName(contextData.name);
+			if not name then
 				return;
 			end
 			rootDescription:CreateDivider();
